@@ -2043,3 +2043,16 @@ Mis à jour automatiquement après chaque tâche.
   - Aucune règle juridique béninoise n'est inscrite : elles seront collectées avec sources puis validées par un juriste (à confirmer).
 - **Problèmes rencontrés** : inventaire fait sur les noms de routes, pages et services seulement, pas sur leur logique. Réception WhatsApp non vérifiée (à confirmer).
 - **Remplace / modifie** : —
+
+### T-120 : Composants et coûts de l'agent IA (base du cahier des charges)
+- **Date** : 2026-12-17
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : rédaction de `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md` : composants réutilisés et à construire, choix techniques à trancher, modèle de coût (jetons par message, trois niveaux de modèle, trois profils d'usage), coût de construction en jours, plan du cahier des charges et questions pour le CTO. Complète T-119.
+- **Fichiers touchés** : `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md` (créé), `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - Les prix des fournisseurs n'ont pas pu être consultés en direct : le document donne des quantités mesurables et des prix unitaires illustratifs à remplacer, et le dit.
+  - État des conversations en PostgreSQL et non en mémoire : le cache actuel (`utils/cache.ts`) est propre à un processus.
+  - Recherche dans le livret par plein texte PostgreSQL, sans base vectorielle, tant que l'examen ne l'exige pas.
+- **Problèmes rencontrés** : taille réelle du VPS non vérifiée (la documentation de déploiement décrit un OVH de 2 vCPU et 2 Go, à confirmer). Tarifs WhatsApp pour le Bénin à relever.
+- **Remplace / modifie** : complète T-119
