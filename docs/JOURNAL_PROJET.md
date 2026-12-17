@@ -2029,3 +2029,17 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : la CSP reste en observation. Étape C dans 3 à 7 jours : relire les lignes `[CSP]` des journaux PM2, ajuster si besoin, puis retirer `-Report-Only`.
 - **Problèmes rencontrés** : aucun.
 - **Remplace / modifie** : complète T-117
+
+### T-119 : Plan d'un agent IA pour les gestionnaires d'agences (Bénin)
+- **Date** : 2026-12-17
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : rédaction de `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md`, adaptation à l'immobilier d'un dossier d'équipe sur un « créateur d'agents métier » : un agent unique, pour les gestionnaires d'agences au Bénin, qui fait par la conversation ce que la plateforme fait par ses écrans. Aucun code écrit.
+- **Fichiers touchés** : `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md` (créé), `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - L'agent appelle l'API avec le jeton de l'utilisateur : le cloisonnement par propriétaire et la RLS (`tenantGuard`) s'appliquent sans rien réécrire.
+  - Le code calcule les chiffres, le modèle rédige ; toute action qui écrit reste un brouillon jusqu'à validation.
+  - Confidentialité en trois niveaux : par défaut, le modèle ne voit que des jetons à la place des identités. La décision d'envoyer des données de locataires à l'extérieur est reportée, comme demandé.
+  - Aucune règle juridique béninoise n'est inscrite : elles seront collectées avec sources puis validées par un juriste (à confirmer).
+- **Problèmes rencontrés** : inventaire fait sur les noms de routes, pages et services seulement, pas sur leur logique. Réception WhatsApp non vérifiée (à confirmer).
+- **Remplace / modifie** : —
