@@ -38,7 +38,7 @@ Chaque chiffre est une hypothèse écrite, pas une mesure.
 | 6 | **Livret** | Règles du Bénin, modèles de documents, préférences d'agence, avec source et état | Faible en code, forte en contenu |
 | 7 | **Stockage des conversations** | Tables conversations, messages, brouillons d'actions | Faible |
 | 8 | **Usage et quotas** | Jetons et coût par agence, plafonds, coupure | Faible |
-| 9 | **Écran de conversation** | Web responsive (puis mobile) avec réponses affichées au fil de l'eau | Moyenne |
+| 9 | **Écran de conversation** | Web responsive (puis mobile) avec réponses affichées au fil de l'eau. Part de la coquille du chatbot existant (voir `PLAN_AGENT_IA_GESTIONNAIRE.md`, section 8 bis) ; historique côté serveur | Moyenne à faible |
 | 10 | **Réception WhatsApp** | Point d'entrée Twilio, reconnaissance de l'agence par son numéro | Moyenne |
 | 11 | **Transcription vocale** | Message vocal vers texte (plus tard) | Faible (service externe) |
 | 12 | **Banque de tests et évaluation** | 20 cas sur base fictive, rejouables à chaque changement | Moyenne |
@@ -117,13 +117,13 @@ Estimations en **jours de travail** d'un développeur full-stack expérimenté, 
 | Étape (voir le plan) | Contenu | Jours |
 |---|---|---|
 | 0. Décisions et cahier des charges | Fournisseur, confidentialité, budget, spécifications | 3 à 5 |
-| 1. Lecture seule | Passerelle, orchestrateur, 8 outils, pseudonymisation, vérificateur, journal et quotas, écran web, banque de 20 cas, revue de sécurité | 35 à 55 |
+| 1. Lecture seule | Passerelle, orchestrateur, 8 outils, pseudonymisation, vérificateur, journal et quotas, écran web (réutilise le chatbot : 4 à 6 jours au lieu de 6 à 8), banque de 20 cas, revue de sécurité | 33 à 53 |
 | 2. Brouillons à valider | Relance, quittance, bail, ticket, circuit de validation | 15 à 25 |
 | 3. Livret Bénin | Saisie, versions, état « proposé » ou « confirmé », import des sources | 8 à 12 |
 | 4. Initiative | Résumé du matin, alertes | 5 à 8 |
 | 5. Canaux | Réception WhatsApp ; puis voix | 8 à 12, puis 5 à 8 |
 | Option : écran mobile Flutter | Conversation dans l'application mobile | 8 à 12 |
-| **Total sans l'option mobile** | | **environ 80 à 130** |
+| **Total sans l'option mobile** | | **environ 78 à 128** |
 
 **Hors développement :**
 - **Juriste béninois** pour valider le livret : devis à demander (temps et honoraires).

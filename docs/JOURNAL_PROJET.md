@@ -2066,3 +2066,17 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : conclusion tirée du calcul : un usage libre de l'agent ne tient pas dans le forfait Pro avec un modèle moyen (100 % du prix). Deux options proposées : quota de messages par forfait, ou option payante.
 - **Problèmes rencontrés** : les prix lus sont ceux d'origine des migrations ; la base de production a pu être modifiée depuis l'administration (à vérifier). Deux tables de forfaits coexistent (`plans` utilisée, `subscription_plans` ancienne) : écart de prix Entreprise (50 000 contre 45 000) sans effet, à nettoyer plus tard.
 - **Remplace / modifie** : complète T-120
+
+### T-122 : Plan de l'agent IA, écran à partir du chatbot existant
+- **Date** : 2026-12-18
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : analyse du chatbot actuel (`frontend/src/components/ChatBot.tsx`, 499 lignes : réponses par mots-clés, biens fictifs, présent seulement sur l'accueil public, sans appel à l'API) et ajout au plan d'une section « 8 bis » sur sa transformation en agent pour les gestionnaires. Les lignes d'effort et de composants du document de coûts sont ajustées. Complète T-119 et T-120.
+- **Fichiers touchés** : `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md`, `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - Deux chatbots séparés (public et agent connecté) : publics, droits et données différents, une fusion ferait courir un risque de fuite.
+  - Seule la coquille d'affichage est réutilisée ; l'agent est monté dans `DashboardLayout`.
+  - Historique de l'agent côté serveur ou en mémoire : le chatbot actuel enregistre `chat_messages` dans `localStorage`, sans lien avec l'utilisateur ni effacement à la déconnexion, ce qui exposerait des noms de locataires sur un poste partagé.
+  - Effort de l'écran estimé à 4-6 jours au lieu de 6-8 (estimation).
+- **Problèmes rencontrés** : seules les lignes 1 à 300 de `ChatBot.tsx` ont été lues ; le reste a été parcouru par recherche ciblée. Comportement mobile de la fenêtre (384 x 600 px) non testé dans un navigateur.
+- **Remplace / modifie** : complète T-119 et T-120

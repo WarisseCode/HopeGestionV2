@@ -113,6 +113,25 @@ Le livret est propre à une **agence** (ses délais de relance, son ton, ses mod
 - Le matin, un résumé de ce qui presse, appuyé sur `CronService` et les alertes existantes.
 - La personnalité vient de l'agence (tutoiement ou vouvoiement, ton) : le ton change, jamais les faits.
 
+## 8 bis. L'écran : partir du chatbot existant
+
+Le site a déjà un chatbot (`frontend/src/components/ChatBot.tsx`, 499 lignes), présent seulement sur la page d'accueil publique. Il répond par mots-clés avec des réponses écrites à l'avance, cherche dans des biens fictifs (`data/mockProperties.ts`) et n'appelle ni l'API ni un modèle d'IA. Il ne sert donc pas de base à l'agent, sauf pour sa **coquille d'affichage**.
+
+**Décisions proposées**
+1. **Deux chatbots séparés.** Le chatbot public (visiteurs, sans connexion) garde ses mots-clés. L'agent n'apparaît qu'une fois connecté, pour les gestionnaires. Les publics, les droits et les données n'ont rien en commun, et les fusionner ferait courir un risque de fuite.
+2. **Coquille commune extraite.** Bulle flottante, fenêtre, en-tête, zone de saisie, animations, son, décalage au-dessus de la barre mobile (`mobileBottomNav`) et format de message `type` + `data` sont sortis du composant pour servir aux deux.
+3. **L'agent est monté dans `DashboardLayout`**, l'écran des gestionnaires, qui gère déjà la barre de navigation du bas sur mobile.
+4. **Réponses de l'agent sous forme de cartes structurées** (liste d'impayés, brouillon à valider, boutons « Oui », « Corriger », « Je ne sais pas »), plutôt que du texte enrichi : le projet n'a pas de moteur de rendu de texte enrichi, et nous contrôlons le format des réponses.
+5. **Appel réel à l'API**, par un fichier `api/agentApi.ts` sur le modèle des autres, avec le jeton de l'utilisateur et la réponse affichée au fil de l'eau (flux). Le faux délai de 1 seconde disparaît.
+
+**Deux corrections obligatoires**
+- **Historique.** Le chatbot actuel enregistre la conversation dans `localStorage` sous la clé unique `chat_messages`, sans lien avec l'utilisateur et sans effacement à la déconnexion. Avec l'agent, des noms de locataires et des montants seraient lisibles par la personne suivante sur le même ordinateur. **L'historique de l'agent est stocké côté serveur, lié au compte, ou reste en mémoire**, jamais dans le navigateur. Aucune donnée de l'agent dans `localStorage`.
+- **Mobile.** La fenêtre actuelle fait 384 px sur 600 px. Sous un seuil de largeur, l'agent s'ouvre en **panneau plein écran**. À valider sur de vrais téléphones.
+
+**Effet sur l'effort.** La ligne « écran de conversation » de l'étape 1 passe d'environ 6 à 8 jours à **4 à 6 jours** (estimation, à confirmer). L'essentiel du travail reste côté serveur.
+
+**Décision de produit à trancher** : l'agent est-il visible pour tous les gestionnaires, ou seulement pour ceux dont le forfait ou l'option l'inclut (voir la section « 5 bis » du document de coûts) ?
+
 ## 9. Mesurer la qualité
 
 La bonne réponse se calcule dans la base : c'est notre avantage sur le dossier d'origine.
@@ -134,7 +153,7 @@ Premier jeu : 20 cas sur une **base fictive** (jamais de données réelles), don
 | Étape | On fait | Fini quand |
 |---|---|---|
 | 0. Décisions | Fournisseur d'IA, niveau de confidentialité, budget par message | L'équipe a tranché, par écrit |
-| 1. Lecture | Passerelle, orchestrateur, 8 outils de lecture, pseudonymisation, journal, écran de conversation | 20 cas réussis, zéro chiffre inventé, zéro fuite entre propriétaires |
+| 1. Lecture | Passerelle, orchestrateur, 8 outils de lecture, pseudonymisation, journal, écran de conversation (à partir du chatbot existant, voir 8 bis) | 20 cas réussis, zéro chiffre inventé, zéro fuite entre propriétaires |
 | 2. Brouillons | Relance, quittance, bail, ticket, avec validation | Un gestionnaire d'essai prépare une relance sans aide |
 | 3. Livret Bénin | Collecte des sources, saisie, validation juridique | Les règles citées ont une origine confirmée |
 | 4. Initiative | Résumé du matin, alertes proactives | Un gestionnaire d'essai trouve le résumé utile après deux semaines |
