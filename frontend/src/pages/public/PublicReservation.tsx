@@ -43,7 +43,8 @@ const PublicReservation: React.FC = () => {
                         description: data.description,
                         surface: data.surface,
                         loyer_actuel: data.loyer,
-                        adresse: `${data.quartier}, ${data.ville}`,
+                        // Ville/quartier peuvent être vides : on n'affiche que les parties renseignées
+                        adresse: [data.quartier, data.ville].filter(Boolean).join(', ') || 'Localisation non précisée',
                         images: data.image ? [data.image] : [],
                         coords: [data.latitude, data.longitude]
                     });
@@ -59,7 +60,7 @@ const PublicReservation: React.FC = () => {
                         loyer_actuel: 0,
                         adresse: 'Adresse non disponible',
                         images: [],
-                        coords: [5.345, -4.024]
+                        coords: null
                     });
                 }
             };

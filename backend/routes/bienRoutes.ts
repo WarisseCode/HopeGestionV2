@@ -10,6 +10,7 @@ import { validate } from '../middleware/validate';
 import { NotificationService } from '../services/notificationService';
 // Filtre d'isolation par propriétaire : version unique et testée (utils/ownerScope.ts).
 import { scopeByOwner } from '../utils/ownerScope';
+import { isLotEquipement, normalizeLotEquipements } from '../utils/lotEquipements';
 
 dotenv.config();
 
@@ -39,7 +40,27 @@ const lotRules = [
     body('caution').optional({ nullable: true, checkFalsy: true }).isFloat({ min: 0 }).withMessage('Caution invalide'),
     body('prix_vente').optional({ nullable: true, checkFalsy: true }).isFloat({ min: 0 }).withMessage('Prix de vente invalide'),
     body('photos').optional({ nullable: true }).isArray().withMessage('photos doit être un tableau'),
+    // Pas de checkFalsy ici : 0 chambre (studio, boutique) est une vraie valeur, pas un champ vide.
+    // null = « non renseigné ».
+    body('nbChambres').optional({ nullable: true }).isInt({ min: 0, max: 50 }).withMessage('Nombre de chambres invalide (0 à 50)'),
+    body('nbSallesBain').optional({ nullable: true }).isInt({ min: 0, max: 50 }).withMessage('Nombre de salles de bain invalide (0 à 50)'),
+    body('equipements').optional({ nullable: true }).isArray({ max: 20 }).withMessage('equipements doit être une liste')
+        .bail().custom((values: unknown[]) => values.every(isLotEquipement)).withMessage('Équipement inconnu'),
 ];
+
+// Champs ajoutés par la migration 069. Ils ne sont modifiés que s'ils sont présents dans le
+// corps de la requête : un client qui ne les connaît pas (application mobile, ancienne version
+// du site encore ouverte dans un onglet) ne doit pas les effacer en enregistrant un lot.
+const LOT_OPTIONAL_FIELDS = [
+    { key: 'nbChambres',   column: 'nb_chambres' },
+    { key: 'nbSallesBain', column: 'nb_salles_bain' },
+    { key: 'equipements',  column: 'equipements' },
+] as const;
+
+const lotOptionalValue = (key: string, value: unknown) => {
+    if (value === null || value === undefined) return null;
+    return key === 'equipements' ? normalizeLotEquipements(value) : Number(value);
+};
 const bienIdParam = [param('id').isInt({ min: 1 }).withMessage('Identifiant invalide')];
 
 // Repli sur 1 étage uniquement si la valeur est absente : `nombre_etages || 1`
@@ -158,7 +179,12 @@ router.get('/lots', permissions.canRead('biens'), tenantGuard, async (req: Authe
             SELECT
                 l.id, l.ref_lot as reference, l.type, l.building_id,
                 b.nom as immeuble, b.owner_id, o.name as owner_name,
-                l.etage, l.bloc, l.surface as superficie, l.nb_pieces as nbPieces,
+                l.etage, l.bloc, l.surface as superficie,
+                -- Guillemets obligatoires : sans eux PostgreSQL renvoie l'alias en minuscules
+                -- ("nbpieces"). lot.nbPieces valait alors toujours 0, et enregistrer un lot
+                -- depuis le site remettait son nombre de pièces à 0.
+                l.nb_pieces as "nbPieces",
+                l.nb_chambres as "nbChambres", l.nb_salles_bain as "nbSallesBain", l.equipements,
                 l.loyer_mensuel as loyer, l.charges_mensuelles as charges,
                 l.periodicite, l.caution, l.avance, l.prix_vente, l.modalite_vente,
                 l.duree_echelonnement, l.photos, l.statut, l.date_disponibilite, l.description
@@ -179,6 +205,9 @@ router.get('/lots', permissions.canRead('biens'), tenantGuard, async (req: Authe
             caution: parseFloat(lot.caution) || 0,
             prix_vente: lot.prix_vente ? parseFloat(lot.prix_vente) : null,
             nbPieces: parseInt(lot.nbPieces) || 0,
+            nbChambres: lot.nbChambres ?? null,
+            nbSallesBain: lot.nbSallesBain ?? null,
+            equipements: normalizeLotEquipements(lot.equipements),
             avance: parseInt(lot.avance) || 1,
             photos: lot.photos || []
         }));
@@ -333,6 +362,12 @@ router.post('/lots', permissions.canWrite('biens'), checkPropertyLimit, tenantGu
         }
         const inheritedOwnerId = buildingOwnerRes.rows[0].owner_id;
 
+        // Nouveaux champs présents dans la requête → ajoutés au SET ($22, $23…) ; absents → inchangés.
+        const presentOptional = LOT_OPTIONAL_FIELDS.filter(f =>
+            Object.prototype.hasOwnProperty.call(req.body, f.key));
+        const optionalValues = presentOptional.map(f => lotOptionalValue(f.key, req.body[f.key]));
+        const optionalSet = presentOptional.map((f, i) => `, ${f.column} = $${22 + i}`).join('');
+
         if (id) {
             const result = await dbClient.query(
                 `UPDATE lots 
@@ -340,14 +375,14 @@ router.post('/lots', permissions.canWrite('biens'), checkPropertyLimit, tenantGu
                      loyer_mensuel = $7, charges_mensuelles = $8, periodicite = $9, caution = $10, avance = $11,
                      prix_vente = $12, modalite_vente = $13, duree_echelonnement = $14,
                      photos = $15, statut = $16, date_disponibilite = $17, description = $18, building_id = $19,
-                     owner_id = $20, updated_at = CURRENT_TIMESTAMP
+                     owner_id = $20, updated_at = CURRENT_TIMESTAMP${optionalSet}
                  WHERE id = $21
                  RETURNING *`,
-                [reference, type, etage, bloc || null, superficie, nbPieces, 
+                [reference, type, etage, bloc || null, superficie, nbPieces,
                  loyer, charges, periodicite || 'mensuel', caution || 0, avance || 1,
                  prix_vente || null, modalite_vente || null, duree_echelonnement || null,
                  photos || [], statut || 'disponible', date_disponibilite || null, description, targetBuildingId,
-                 inheritedOwnerId, id]
+                 inheritedOwnerId, id, ...optionalValues]
             );
 
             if (result.rows.length === 0) {
@@ -360,13 +395,17 @@ router.post('/lots', permissions.canWrite('biens'), checkPropertyLimit, tenantGu
                     building_id, owner_id, ref_lot, type, etage, bloc, surface, nb_pieces, 
                     loyer_mensuel, charges_mensuelles, periodicite, caution, avance,
                     prix_vente, modalite_vente, duree_echelonnement,
-                    photos, statut, date_disponibilite, description
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) 
+                    photos, statut, date_disponibilite, description,
+                    nb_chambres, nb_salles_bain, equipements
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
                  RETURNING *`,
                 [targetBuildingId, inheritedOwnerId, reference, type, etage, bloc || null, superficie, nbPieces,
                  loyer, charges, periodicite || 'mensuel', caution || 0, avance || 1,
                  prix_vente || null, modalite_vente || null, duree_echelonnement || null,
-                 photos || [], statut || 'disponible', date_disponibilite || null, description]
+                 photos || [], statut || 'disponible', date_disponibilite || null, description,
+                 lotOptionalValue('nbChambres', req.body.nbChambres),
+                 lotOptionalValue('nbSallesBain', req.body.nbSallesBain),
+                 lotOptionalValue('equipements', req.body.equipements)]
             );
             res.status(200).json(result.rows[0]);
         }
