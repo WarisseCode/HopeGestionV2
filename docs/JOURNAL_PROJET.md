@@ -2080,3 +2080,13 @@ Mis à jour automatiquement après chaque tâche.
   - Effort de l'écran estimé à 4-6 jours au lieu de 6-8 (estimation).
 - **Problèmes rencontrés** : seules les lignes 1 à 300 de `ChatBot.tsx` ont été lues ; le reste a été parcouru par recherche ciblée. Comportement mobile de la fenêtre (384 x 600 px) non testé dans un navigateur.
 - **Remplace / modifie** : complète T-119 et T-120
+
+### T-123 : Agent IA visible pour tous les gestionnaires pendant l'évaluation
+- **Date** : 2026-12-18
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : décision de l'utilisateur inscrite au plan (section 8 bis et décision ouverte n° 2) : pendant la phase d'évaluation, l'agent est visible pour tous les gestionnaires, quel que soit leur forfait. Le rattachement à un forfait ou à une option payante sera décidé après mesure.
+- **Fichiers touchés** : `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** : un accès gratuit pour tous n'a pas de limite de coût ; le plan ajoute donc un budget mensuel global et un plafond de messages par gestionnaire et par jour, réglables sans redéploiement, un interrupteur général, et la mesure dès le premier jour (messages, jetons, coût, durée, refus du vérificateur, avis « utile / pas utile ») qui servira à décider du forfait.
+- **Problèmes rencontrés** : aucun.
+- **Remplace / modifie** : complète T-122

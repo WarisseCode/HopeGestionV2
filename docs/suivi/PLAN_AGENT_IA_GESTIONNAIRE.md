@@ -130,7 +130,12 @@ Le site a déjà un chatbot (`frontend/src/components/ChatBot.tsx`, 499 lignes),
 
 **Effet sur l'effort.** La ligne « écran de conversation » de l'étape 1 passe d'environ 6 à 8 jours à **4 à 6 jours** (estimation, à confirmer). L'essentiel du travail reste côté serveur.
 
-**Décision de produit à trancher** : l'agent est-il visible pour tous les gestionnaires, ou seulement pour ceux dont le forfait ou l'option l'inclut (voir la section « 5 bis » du document de coûts) ?
+**Décision de produit (2026-12-18)** : pendant la phase d'évaluation, l'agent est **visible pour tous les gestionnaires**, quel que soit leur forfait. Le rattachement à un forfait ou à une option payante sera décidé après mesure de son efficacité et de son coût réel (voir la section « 5 bis » du document de coûts).
+
+Conséquences pour la construction :
+- **Plafond de coût global** pendant l'évaluation : un budget mensuel total, et un plafond de messages par gestionnaire et par jour, réglables sans redéploiement. Sans plafond, un usage gratuit pour tous n'a pas de limite de coût.
+- **Interrupteur** : l'agent peut être coupé pour tous en un réglage, et réactivé de même.
+- **Mesure dès le premier jour** : messages, jetons, coût, durée, outils appelés, réponses refusées par le vérificateur, avis de l'utilisateur (« utile » ou « pas utile »), par gestionnaire. Ce sont les chiffres qui serviront à décider du forfait.
 
 ## 9. Mesurer la qualité
 
@@ -176,7 +181,7 @@ Chaque étape est livrable séparément et ne casse rien d'existant : l'agent es
 ## 12. Décisions ouvertes
 
 1. Fournisseur d'IA (à discuter) et niveau de confidentialité autorisé.
-2. Budget maximal par message et par agence ; l'agent devient-il une option payante ?
+2. Budget global pendant l'évaluation (l'agent est visible pour tous les gestionnaires, voir 8 bis), puis, après mesure : quota inclus dans les forfaits ou option payante ?
 3. Qui est le juriste béninois qui valide le livret ?
 4. Les premiers gestionnaires d'essai (deux ou trois agences volontaires).
 5. WhatsApp : la réception de messages est-elle déjà en place chez Twilio (à confirmer dans le code et la configuration) ?
