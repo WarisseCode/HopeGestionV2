@@ -131,6 +131,31 @@ Estimations en **jours de travail** d'un développeur full-stack expérimenté, 
 - **Agences d'essai** : temps d'accompagnement (2 à 3 agences).
 - **Jetons de développement et de tests** : 20 cas × 5 échanges × 10 rejeux ≈ 1 000 messages par cycle complet, soit environ 16 USD avec un petit modèle, 48 USD avec un moyen, 240 USD avec un grand. Prévoir **100 à 500 USD** pour l'étape 1, selon le modèle.
 
+## 5 bis. Coût de l'agent comparé aux forfaits actuels
+
+**Source : valeurs d'origine des migrations (`backend/scripts/runMigrations.ts`), table `plans`, la seule utilisée par l'application.** Les prix réellement en vigueur sur le VPS ont pu être modifiés depuis l'administration : **à vérifier dans la base de production** avant toute décision. L'ancienne table `subscription_plans` (Pro à 15 000, Entreprise à 45 000) n'est plus lue par les routes.
+
+| Forfait | Prix mensuel | Limites | Mention |
+|---|---|---|---|
+| Gratuit | 0 FCFA | 3 biens, 5 locataires | |
+| Professionnel | 15 000 FCFA | 20 biens, 50 locataires | « Rapports avancés, support prioritaire » |
+| Entreprise | 50 000 FCFA | Illimité | « Multi-agences, API, support dédié » |
+
+Part du prix consommée par l'agent (1 USD ≈ 600 FCFA, usage « normal » de 530 messages par mois, sauf mention) :
+
+| Niveau de modèle | Coût mensuel | Sur le forfait Pro (15 000) | Sur le forfait Entreprise (50 000) |
+|---|---|---|---|
+| Petit, normal | ≈ 5 100 FCFA | 34 % | 10 % |
+| Moyen, normal | ≈ 15 000 FCFA | **100 %** | 30 % |
+| Moyen, intensif (1 410 msg) | ≈ 40 600 FCFA | 270 % | 81 % |
+| Grand, normal | ≈ 76 000 FCFA | 510 % | **152 %** |
+
+**Conclusion pour la décision.**
+- Un agent à usage libre ne peut pas être offert dans le forfait Pro : avec un modèle moyen, il absorberait tout le prix, et un usage intensif serait déficitaire. Avec un grand modèle, même le forfait Entreprise serait déficitaire.
+- Deux options tiennent : **un quota de messages par forfait** (par exemple 100 messages par mois dans le Pro, soit environ 2 900 FCFA avec un modèle moyen ou 960 FCFA avec un petit ; plus dans l'Entreprise), ou **une option payante** vendue en plus du forfait, avec paliers de messages.
+- Dans les deux cas, l'aiguillage vers un petit modèle pour les questions simples (levier 1 de la section 3) est ce qui rend le modèle économique viable.
+- Le quota se range naturellement dans `plans` (nouvelle colonne) et se contrôle dans `subscriptionLimits.ts`, comme les limites de biens et de locataires.
+
 ## 6. Ce qui ne coûte rien de plus
 
 Le cloisonnement par propriétaire, la RLS, l'audit, les PDF, les e-mails, les forfaits, les paiements : tout cela existe. L'agent s'y branche sans le réécrire. C'est l'essentiel de l'économie du projet.

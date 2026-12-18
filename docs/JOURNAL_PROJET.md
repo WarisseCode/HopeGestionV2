@@ -2056,3 +2056,13 @@ Mis à jour automatiquement après chaque tâche.
   - Recherche dans le livret par plein texte PostgreSQL, sans base vectorielle, tant que l'examen ne l'exige pas.
 - **Problèmes rencontrés** : taille réelle du VPS non vérifiée (la documentation de déploiement décrit un OVH de 2 vCPU et 2 Go, à confirmer). Tarifs WhatsApp pour le Bénin à relever.
 - **Remplace / modifie** : complète T-119
+
+### T-121 : Coût de l'agent IA comparé aux forfaits
+- **Date** : 2026-12-18
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : relevé des prix des forfaits dans les migrations (table `plans` : Gratuit 0, Professionnel 15 000, Entreprise 50 000 FCFA par mois) et ajout au document de coûts de la section « 5 bis » qui compare le coût de l'agent à ces prix. Complète T-120.
+- **Fichiers touchés** : `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** : conclusion tirée du calcul : un usage libre de l'agent ne tient pas dans le forfait Pro avec un modèle moyen (100 % du prix). Deux options proposées : quota de messages par forfait, ou option payante.
+- **Problèmes rencontrés** : les prix lus sont ceux d'origine des migrations ; la base de production a pu être modifiée depuis l'administration (à vérifier). Deux tables de forfaits coexistent (`plans` utilisée, `subscription_plans` ancienne) : écart de prix Entreprise (50 000 contre 45 000) sans effet, à nettoyer plus tard.
+- **Remplace / modifie** : complète T-120
