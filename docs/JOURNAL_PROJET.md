@@ -2029,3 +2029,64 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : la CSP reste en observation. Étape C dans 3 à 7 jours : relire les lignes `[CSP]` des journaux PM2, ajuster si besoin, puis retirer `-Report-Only`.
 - **Problèmes rencontrés** : aucun.
 - **Remplace / modifie** : complète T-117
+
+### T-119 : Plan d'un agent IA pour les gestionnaires d'agences (Bénin)
+- **Date** : 2026-12-17
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : rédaction de `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md`, adaptation à l'immobilier d'un dossier d'équipe sur un « créateur d'agents métier » : un agent unique, pour les gestionnaires d'agences au Bénin, qui fait par la conversation ce que la plateforme fait par ses écrans. Aucun code écrit.
+- **Fichiers touchés** : `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md` (créé), `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - L'agent appelle l'API avec le jeton de l'utilisateur : le cloisonnement par propriétaire et la RLS (`tenantGuard`) s'appliquent sans rien réécrire.
+  - Le code calcule les chiffres, le modèle rédige ; toute action qui écrit reste un brouillon jusqu'à validation.
+  - Confidentialité en trois niveaux : par défaut, le modèle ne voit que des jetons à la place des identités. La décision d'envoyer des données de locataires à l'extérieur est reportée, comme demandé.
+  - Aucune règle juridique béninoise n'est inscrite : elles seront collectées avec sources puis validées par un juriste (à confirmer).
+- **Problèmes rencontrés** : inventaire fait sur les noms de routes, pages et services seulement, pas sur leur logique. Réception WhatsApp non vérifiée (à confirmer).
+- **Remplace / modifie** : —
+
+### T-120 : Composants et coûts de l'agent IA (base du cahier des charges)
+- **Date** : 2026-12-17
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : rédaction de `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md` : composants réutilisés et à construire, choix techniques à trancher, modèle de coût (jetons par message, trois niveaux de modèle, trois profils d'usage), coût de construction en jours, plan du cahier des charges et questions pour le CTO. Complète T-119.
+- **Fichiers touchés** : `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md` (créé), `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - Les prix des fournisseurs n'ont pas pu être consultés en direct : le document donne des quantités mesurables et des prix unitaires illustratifs à remplacer, et le dit.
+  - État des conversations en PostgreSQL et non en mémoire : le cache actuel (`utils/cache.ts`) est propre à un processus.
+  - Recherche dans le livret par plein texte PostgreSQL, sans base vectorielle, tant que l'examen ne l'exige pas.
+- **Problèmes rencontrés** : taille réelle du VPS non vérifiée (la documentation de déploiement décrit un OVH de 2 vCPU et 2 Go, à confirmer). Tarifs WhatsApp pour le Bénin à relever.
+- **Remplace / modifie** : complète T-119
+
+### T-121 : Coût de l'agent IA comparé aux forfaits
+- **Date** : 2026-12-18
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : relevé des prix des forfaits dans les migrations (table `plans` : Gratuit 0, Professionnel 15 000, Entreprise 50 000 FCFA par mois) et ajout au document de coûts de la section « 5 bis » qui compare le coût de l'agent à ces prix. Complète T-120.
+- **Fichiers touchés** : `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** : conclusion tirée du calcul : un usage libre de l'agent ne tient pas dans le forfait Pro avec un modèle moyen (100 % du prix). Deux options proposées : quota de messages par forfait, ou option payante.
+- **Problèmes rencontrés** : les prix lus sont ceux d'origine des migrations ; la base de production a pu être modifiée depuis l'administration (à vérifier). Deux tables de forfaits coexistent (`plans` utilisée, `subscription_plans` ancienne) : écart de prix Entreprise (50 000 contre 45 000) sans effet, à nettoyer plus tard.
+- **Remplace / modifie** : complète T-120
+
+### T-122 : Plan de l'agent IA, écran à partir du chatbot existant
+- **Date** : 2026-12-18
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : analyse du chatbot actuel (`frontend/src/components/ChatBot.tsx`, 499 lignes : réponses par mots-clés, biens fictifs, présent seulement sur l'accueil public, sans appel à l'API) et ajout au plan d'une section « 8 bis » sur sa transformation en agent pour les gestionnaires. Les lignes d'effort et de composants du document de coûts sont ajustées. Complète T-119 et T-120.
+- **Fichiers touchés** : `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md`, `docs/suivi/AGENT_IA_COMPOSANTS_ET_COUTS.md`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - Deux chatbots séparés (public et agent connecté) : publics, droits et données différents, une fusion ferait courir un risque de fuite.
+  - Seule la coquille d'affichage est réutilisée ; l'agent est monté dans `DashboardLayout`.
+  - Historique de l'agent côté serveur ou en mémoire : le chatbot actuel enregistre `chat_messages` dans `localStorage`, sans lien avec l'utilisateur ni effacement à la déconnexion, ce qui exposerait des noms de locataires sur un poste partagé.
+  - Effort de l'écran estimé à 4-6 jours au lieu de 6-8 (estimation).
+- **Problèmes rencontrés** : seules les lignes 1 à 300 de `ChatBot.tsx` ont été lues ; le reste a été parcouru par recherche ciblée. Comportement mobile de la fenêtre (384 x 600 px) non testé dans un navigateur.
+- **Remplace / modifie** : complète T-119 et T-120
+
+### T-123 : Agent IA visible pour tous les gestionnaires pendant l'évaluation
+- **Date** : 2026-12-18
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : décision de l'utilisateur inscrite au plan (section 8 bis et décision ouverte n° 2) : pendant la phase d'évaluation, l'agent est visible pour tous les gestionnaires, quel que soit leur forfait. Le rattachement à un forfait ou à une option payante sera décidé après mesure.
+- **Fichiers touchés** : `docs/suivi/PLAN_AGENT_IA_GESTIONNAIRE.md`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** : un accès gratuit pour tous n'a pas de limite de coût ; le plan ajoute donc un budget mensuel global et un plafond de messages par gestionnaire et par jour, réglables sans redéploiement, un interrupteur général, et la mesure dès le premier jour (messages, jetons, coût, durée, refus du vérificateur, avis « utile / pas utile ») qui servira à décider du forfait.
+- **Problèmes rencontrés** : aucun.
+- **Remplace / modifie** : complète T-122
