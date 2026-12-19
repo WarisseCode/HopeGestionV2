@@ -64,6 +64,8 @@ export interface LocataireDetails {
 
 // ─── Biens ───────────────────────────────────────────────────────────────────
 
+export type ModeLocation = 'lots' | 'entier';
+
 export interface Immeuble {
     id: number;
     nom: string;
@@ -90,6 +92,16 @@ export interface Immeuble {
     plan_masse_url?: string | null;
     nombre_etages?: number;
     total_lots?: number;
+    /** 'lots' : loué par lots (défaut) ; 'entier' : loué en entier à un seul locataire. */
+    modeLocation?: ModeLocation;
+    /** Immeuble entier affiché sur la page publique « Biens disponibles ». */
+    publie?: boolean;
+    /** Photos de l'immeuble cochées pour la page publique (sous-ensemble de photos). */
+    photosPubliques?: string[];
+    /** Vidéo de l'immeuble affichée sur la page publique. */
+    videoPublique?: boolean;
+    /** Lot technique qui porte la location d'un immeuble entier (baux, paiements…). */
+    lotUniqueId?: number | null;
 }
 
 export interface Lot {
@@ -107,6 +119,8 @@ export interface Lot {
     nbSallesBain?: number | null;
     /** Codes d'équipements (voir frontend/src/utils/lotEquipements.ts). */
     equipements?: string[];
+    /** Lot technique d'un immeuble loué en entier (créé par l'API). */
+    estImmeubleEntier?: boolean;
     loyer: number;
     charges: number;
     statut: string;

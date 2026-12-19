@@ -36,16 +36,28 @@ app.use('/api/public', publicRouter);
 
 const DELETED = '2026-10-01T00:00:00Z';
 
+// Migration 070 : seuls les immeubles loués en entier ET publiés apparaissent (via leur
+// lot technique) ; les autres immeubles n'apparaissent qu'à travers leurs lots.
 const buildings = [
-    { id: 1, nom: 'Résidence Active', statut: 'actif', deleted_at: null },
-    { id: 2, nom: 'Immeuble Corbeille', statut: 'actif', deleted_at: DELETED },
+    { id: 1, nom: 'Résidence Active', statut: 'actif', deleted_at: null, mode_location: 'lots', publie: false },
+    { id: 2, nom: 'Immeuble Corbeille', statut: 'actif', deleted_at: DELETED, mode_location: 'lots', publie: false },
+    { id: 3, nom: 'Siège Entier', statut: 'actif', deleted_at: null, mode_location: 'entier', publie: true },
+    { id: 4, nom: 'Entier Corbeille', statut: 'actif', deleted_at: DELETED, mode_location: 'entier', publie: true },
+    { id: 5, nom: 'Entier Non Publié', statut: 'actif', deleted_at: null, mode_location: 'entier', publie: false },
+    { id: 6, nom: 'Entier Loué', statut: 'actif', deleted_at: null, mode_location: 'entier', publie: true },
 ];
 
 const lots = [
-    { id: 10, building_id: 1, statut: 'libre', surface: 50, loyer_mensuel: 100000, deleted_at: null },
-    { id: 11, building_id: 1, statut: 'libre', surface: 30, loyer_mensuel: 50000, deleted_at: DELETED },
-    { id: 12, building_id: 2, statut: 'disponible', surface: 40, loyer_mensuel: 80000, deleted_at: null },
-    { id: 13, building_id: 1, statut: 'occupe', surface: 70, loyer_mensuel: 150000, deleted_at: null },
+    { id: 10, building_id: 1, statut: 'libre', surface: 50, loyer_mensuel: 100000, deleted_at: null, est_immeuble_entier: false },
+    { id: 11, building_id: 1, statut: 'libre', surface: 30, loyer_mensuel: 50000, deleted_at: DELETED, est_immeuble_entier: false },
+    { id: 12, building_id: 2, statut: 'disponible', surface: 40, loyer_mensuel: 80000, deleted_at: null, est_immeuble_entier: false },
+    { id: 13, building_id: 1, statut: 'occupe', surface: 70, loyer_mensuel: 150000, deleted_at: null, est_immeuble_entier: false },
+    // Lots techniques des immeubles entiers
+    { id: 30, building_id: 3, statut: 'disponible', surface: 400, loyer_mensuel: 900000, deleted_at: null, est_immeuble_entier: true },
+    { id: 31, building_id: 3, statut: 'disponible', surface: 400, loyer_mensuel: 700000, deleted_at: DELETED, est_immeuble_entier: true },
+    { id: 40, building_id: 4, statut: 'disponible', surface: 300, loyer_mensuel: 500000, deleted_at: null, est_immeuble_entier: true },
+    { id: 50, building_id: 5, statut: 'disponible', surface: 200, loyer_mensuel: 400000, deleted_at: null, est_immeuble_entier: true },
+    { id: 60, building_id: 6, statut: 'occupe', surface: 250, loyer_mensuel: 450000, deleted_at: null, est_immeuble_entier: true },
 ];
 
 const isFreeStatus = (s: string) => ['libre', 'vacant', 'disponible'].includes(s.toLowerCase());
@@ -54,7 +66,7 @@ const isFreeStatus = (s: string) => ['libre', 'vacant', 'disponible'].includes(s
 // doivent pas fausser l'analyse des clauses).
 const normalize = (sql: string) => sql.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ');
 
-// Faux client : interprète uniquement les clauses dont dépend ce correctif.
+// Faux client : interprète uniquement les clauses dont dépendent ces tests.
 const fakeQuery = jest.fn(async (sql: string) => {
     if (sql.includes('set_config')) return { rows: [] };
 
@@ -63,38 +75,32 @@ const fakeQuery = jest.fn(async (sql: string) => {
     if (/FROM lots l JOIN buildings b/.test(compact)) {
         const filterLot = compact.includes('l.deleted_at IS NULL');
         const filterBuilding = compact.includes('b.deleted_at IS NULL');
+        const excludeUnique = compact.includes('NOT l.est_immeuble_entier');
+        const onlyLotsMode = compact.includes("b.mode_location = 'lots'");
         const rows = lots
             .filter((l) => isFreeStatus(l.statut))
             .filter((l) => !filterLot || l.deleted_at === null)
+            .filter((l) => !excludeUnique || !l.est_immeuble_entier)
             .map((l) => ({ l, b: buildings.find((b) => b.id === l.building_id)! }))
             .filter(({ b }) => !filterBuilding || b.deleted_at === null)
+            .filter(({ b }) => !onlyLotsMode || b.mode_location === 'lots')
             .map(({ l, b }) => ({ ...l, ref_lot: `L${l.id}`, immeuble_nom: b.nom }));
         return { rows };
     }
 
-    if (/FROM buildings b LEFT JOIN lots l/.test(compact)) {
-        const joinClause = compact.slice(compact.indexOf('LEFT JOIN lots l'), compact.indexOf('GROUP BY'));
-        const whereClause = compact.includes('WHERE')
-            ? compact.slice(compact.indexOf('WHERE'), compact.indexOf('GROUP BY'))
-            : '';
-        // La jointure ne s'arrête qu'au WHERE éventuel.
-        const joinOnly = whereClause ? joinClause.slice(0, joinClause.indexOf('WHERE')) : joinClause;
-        const joinFiltersLotTrash = joinOnly.includes('l.deleted_at IS NULL');
-        const whereFiltersBuildingTrash = whereClause.includes('b.deleted_at IS NULL');
-
+    if (/FROM buildings b JOIN lots l/.test(compact)) {
+        const join = compact.slice(compact.indexOf('JOIN lots l'), compact.indexOf('WHERE'));
+        const where = compact.slice(compact.indexOf('WHERE'), compact.indexOf('ORDER BY'));
         const rows = buildings
-            .filter((b) => !whereFiltersBuildingTrash || b.deleted_at === null)
-            .map((b) => {
-                const joined = lots.filter((l) =>
-                    l.building_id === b.id && isFreeStatus(l.statut)
-                    && (!joinFiltersLotTrash || l.deleted_at === null));
-                return {
-                    ...b,
-                    titre: b.nom,
-                    surface: joined.reduce((s, l) => s + l.surface, 0),
-                    loyer_mensuel: joined.length ? Math.min(...joined.map((l) => l.loyer_mensuel)) : 0,
-                };
-            });
+            .filter((b) => !where.includes('b.deleted_at IS NULL') || b.deleted_at === null)
+            .filter((b) => !where.includes("b.mode_location = 'entier'") || b.mode_location === 'entier')
+            .filter((b) => !where.includes('b.publie') || b.publie)
+            .flatMap((b) => lots
+                .filter((l) => l.building_id === b.id)
+                .filter((l) => !join.includes('l.est_immeuble_entier') || l.est_immeuble_entier)
+                .filter((l) => !join.includes('l.deleted_at IS NULL') || l.deleted_at === null)
+                .filter((l) => !where.includes('LOWER(l.statut)') || isFreeStatus(l.statut))
+                .map((l) => ({ ...l, building_id: b.id, titre: b.nom, immeuble_nom: b.nom })));
         return { rows };
     }
 
@@ -109,12 +115,15 @@ beforeEach(() => {
     (pool.connect as jest.Mock).mockResolvedValue({ query: fakeQuery, release: jest.fn() });
 });
 
+const lotIdsOf = (body: any[]) => body.filter((i) => !i.isBuilding).map((i) => i.id);
+const buildingIdsOf = (body: any[]) => body.filter((i) => i.isBuilding).map((i) => i.buildingId);
+
 // ── Lots ─────────────────────────────────────────────────────────────────────
 
 describe('GET /api/public/lots — lots à la corbeille', () => {
     it('SQL : filtre corbeille sur le lot ET sur son immeuble, filtre de statut conservé', async () => {
         await request(app).get('/api/public/lots');
-        const sql = sqlOf(/FROM lots l JOIN buildings b/).replace(/\s+/g, ' ');
+        const sql = sqlOf(/FROM lots l JOIN buildings b/);
         expect(sql).toContain("LOWER(l.statut) IN ('libre', 'vacant', 'disponible')");
         expect(sql).toContain('l.deleted_at IS NULL');
         expect(sql).toContain('b.deleted_at IS NULL');
@@ -123,61 +132,63 @@ describe('GET /api/public/lots — lots à la corbeille', () => {
     it('lot actif d\'un immeuble actif → présent (non-régression)', async () => {
         const res = await request(app).get('/api/public/lots');
         expect(res.status).toBe(200);
-        const lotIds = res.body.filter((i: any) => !i.isBuilding).map((i: any) => i.id);
-        expect(lotIds).toContain(10);
+        expect(lotIdsOf(res.body)).toContain(10);
     });
 
     it('lot à la corbeille → absent', async () => {
         const res = await request(app).get('/api/public/lots');
-        const lotIds = res.body.filter((i: any) => !i.isBuilding).map((i: any) => i.id);
-        expect(lotIds).not.toContain(11);
+        expect(lotIdsOf(res.body)).not.toContain(11);
     });
 
     it('lot actif dont l\'immeuble est à la corbeille → absent', async () => {
         const res = await request(app).get('/api/public/lots');
-        const lotIds = res.body.filter((i: any) => !i.isBuilding).map((i: any) => i.id);
-        expect(lotIds).not.toContain(12);
+        expect(lotIdsOf(res.body)).not.toContain(12);
     });
 
     it('lot occupé → toujours absent (filtre de statut inchangé)', async () => {
         const res = await request(app).get('/api/public/lots');
-        const lotIds = res.body.filter((i: any) => !i.isBuilding).map((i: any) => i.id);
-        expect(lotIds).not.toContain(13);
+        expect(lotIdsOf(res.body)).not.toContain(13);
+    });
+
+    it('lot technique d\'un immeuble entier → jamais listé comme un lot', async () => {
+        const res = await request(app).get('/api/public/lots');
+        expect(lotIdsOf(res.body)).not.toContain(30);
+        expect(lotIdsOf(res.body)).not.toContain(50);
     });
 });
 
 // ── Immeubles ────────────────────────────────────────────────────────────────
 
-describe('GET /api/public/lots — immeubles à la corbeille', () => {
-    it('SQL : WHERE b.deleted_at IS NULL, sans filtre de statut sur l\'immeuble (symétrie dashboard)', async () => {
+describe('GET /api/public/lots — immeubles (loués en entier et publiés uniquement)', () => {
+    it('SQL : corbeille de l\'immeuble et du lot technique, mode entier, publié, lot libre', async () => {
         await request(app).get('/api/public/lots');
-        const sql = sqlOf(/FROM buildings b LEFT JOIN lots l/).replace(/\s+/g, ' ');
-        const where = sql.slice(sql.indexOf('WHERE'), sql.indexOf('GROUP BY'));
-        expect(where).toContain('b.deleted_at IS NULL');
-        expect(where).not.toContain('b.statut');
-        // Lots à la corbeille exclus dans la jointure (agrégats), pas dans le WHERE :
-        // un immeuble sans lot libre actif reste listé.
-        const join = sql.slice(sql.indexOf('LEFT JOIN lots l'), sql.indexOf('WHERE'));
+        const sql = sqlOf(/FROM buildings b JOIN lots l/);
+        const join = sql.slice(sql.indexOf('JOIN lots l'), sql.indexOf('WHERE'));
+        const where = sql.slice(sql.indexOf('WHERE'), sql.indexOf('ORDER BY'));
+        expect(join).toContain('l.est_immeuble_entier');
         expect(join).toContain('l.deleted_at IS NULL');
-        expect(where).not.toContain('l.deleted_at');
+        expect(where).toContain('b.deleted_at IS NULL');
+        expect(where).toContain("b.mode_location = 'entier'");
+        expect(where).toContain('b.publie');
     });
 
-    it('immeuble actif → présent (non-régression)', async () => {
+    it('immeuble entier publié et libre → présent, id = son lot technique (réservable)', async () => {
         const res = await request(app).get('/api/public/lots');
-        const ids = res.body.filter((i: any) => i.isBuilding).map((i: any) => i.id);
-        expect(ids).toContain('b-1');
+        const b3 = res.body.find((i: any) => i.isBuilding && i.buildingId === 3);
+        expect(b3).toMatchObject({ id: 30, titre: 'Siège Entier', loyer: 900000, surface: 400 });
     });
 
-    it('immeuble à la corbeille → absent', async () => {
+    it('immeuble « par lots » → jamais présenté comme un immeuble', async () => {
         const res = await request(app).get('/api/public/lots');
-        const ids = res.body.filter((i: any) => i.isBuilding).map((i: any) => i.id);
-        expect(ids).not.toContain('b-2');
+        expect(buildingIdsOf(res.body)).not.toContain(1);
     });
 
-    it('agrégats de l\'immeuble actif ignorent ses lots à la corbeille', async () => {
+    it('immeuble entier à la corbeille, non publié ou déjà loué → absent', async () => {
         const res = await request(app).get('/api/public/lots');
-        const b1 = res.body.find((i: any) => i.id === 'b-1');
-        expect(b1.surface).toBe(50);    // lot 11 (corbeille, 30 m²) non compté
-        expect(b1.loyer).toBe(100000);  // pas 50000 (loyer du lot 11)
+        const ids = buildingIdsOf(res.body);
+        expect(ids).not.toContain(4);
+        expect(ids).not.toContain(5);
+        expect(ids).not.toContain(6);
+        expect(ids).toEqual([3]); // un seul lot technique actif (31 est à la corbeille)
     });
 });

@@ -5,13 +5,14 @@ import {
   Building2, MapPin, Users, Image as ImageIcon,
   Save, Plus, Trash2, Star, Check,
   ArrowRight, ArrowLeft, Info,
-  Video, FileImage, ChevronRight
+  Video, FileImage, ChevronRight, Layers, KeyRound, Globe
 } from 'lucide-react';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
 import ImageUpload from '../ui/ImageUpload';
 import type { Immeuble } from '../../api/bienApi';
+import type { ModeLocation } from '@hopegestion/shared-types';
 import type { Proprietaire, Utilisateur } from '../../api/accountApi';
 import { useUser } from '../../contexts/UserContext';
 
@@ -74,12 +75,31 @@ const COUNTRIES = [
   'Gabon', 'Congo', 'France', 'Autre',
 ];
 
+// Deux façons de louer un immeuble. « entier » : un seul locataire pour tout l'immeuble ;
+// l'API crée alors un lot technique qui porte le bail, les paiements et les réservations.
+const MODES_LOCATION: { value: ModeLocation; title: string; description: string; icon: typeof Layers }[] = [
+  {
+    value: 'lots',
+    title: 'Location par lots',
+    description: "L'immeuble contient un ou plusieurs lots (appartements, bureaux…), chacun loué à son locataire.",
+    icon: Layers,
+  },
+  {
+    value: 'entier',
+    title: 'Location en entier',
+    description: "L'immeuble est loué en entier à un seul locataire (entreprise, institution…). Il n'a pas de lots.",
+    icon: KeyRound,
+  },
+];
+
 // ─── Validation ────────────────────────────────────────────────────────────────
 
-const validateField = (field: string, value: any): string => {
+const validateField = (field: string, value: any, data?: Partial<Immeuble>): string => {
   switch (field) {
     case 'nom':        return !value?.trim() ? "Le nom de l'immeuble est requis" : '';
-    case 'total_lots': return (!value || value < 1) ? 'Le nombre de lots est requis (min. 1)' : '';
+    // Un immeuble loué en entier n'a pas de lots à déclarer.
+    case 'total_lots': return data?.modeLocation === 'entier' ? ''
+      : (!value || value < 1) ? 'Le nombre de lots est requis (min. 1)' : '';
     case 'ville':      return !value?.trim() ? 'La ville est requise' : '';
     case 'owner_id':   return !value ? 'Le propriétaire est requis' : '';
     default:           return '';
@@ -115,6 +135,10 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
     nombre_etages: 0,
     statut:        'actif',
     pays:          'Bénin',
+    modeLocation:  'lots',
+    publie:        false,
+    photosPubliques: [],
+    videoPublique: false,
     ...base,
   });
 
@@ -161,7 +185,7 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
 
   const handleBlur = useCallback((field: string) => {
     setTouched(prev => ({ ...prev, [field]: true }));
-    const error = validateField(field, (formData as any)[field]);
+    const error = validateField(field, (formData as any)[field], formData);
     setFieldErrors(prev => ({ ...prev, [field]: error }));
   }, [formData]);
 
@@ -174,6 +198,10 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
     const newPhotos = [...photoPreviews, url];
     setPhotoPreviews(newPhotos);
     handleChange('photos', newPhotos);
+    // Immeuble entier : une nouvelle photo est cochée « publique » par défaut (décochable).
+    if (formData.modeLocation === 'entier') {
+      handleChange('photosPubliques', [...(formData.photosPubliques || []), url]);
+    }
     // Chaque nouvel upload devient la photo principale
     handleChange('photo', url);
   };
@@ -183,6 +211,7 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
     const newPhotos = photoPreviews.filter((_, i) => i !== index);
     setPhotoPreviews(newPhotos);
     handleChange('photos', newPhotos);
+    handleChange('photosPubliques', (formData.photosPubliques || []).filter(p => p !== removed));
     if (formData.photo === removed) {
       handleChange('photo', newPhotos.length > 0 ? newPhotos[0] : '');
     }
@@ -195,17 +224,24 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
     handleChange('photos', newPhotos);
   };
 
+  const togglePhotoPublique = (url: string) => {
+    const current = formData.photosPubliques || [];
+    handleChange('photosPubliques', current.includes(url)
+      ? current.filter(p => p !== url)
+      : [...current, url]);
+  };
+
   // ── Step navigation ───────────────────────────────────────────────────────
 
   const isStepValid = (step = currentStep): boolean => {
     const fields = STEP_REQUIRED_FIELDS[step];
     if (!fields) return true;
-    return fields.every(f => !validateField(f, (formData as any)[f]));
+    return fields.every(f => !validateField(f, (formData as any)[f], formData));
   };
 
   // Messages des champs requis manquants de l'étape courante (affichés près de « Suivant »)
   const stepMissing = (STEP_REQUIRED_FIELDS[currentStep] || [])
-    .map(f => validateField(f, formData[f as keyof typeof formData]))
+    .map(f => validateField(f, formData[f as keyof typeof formData], formData))
     .filter(Boolean);
 
   const handleNext = () => {
@@ -214,7 +250,7 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
     const newTouched: Record<string, boolean> = {};
 
     fields.forEach(f => {
-      const err = validateField(f, (formData as any)[f]);
+      const err = validateField(f, (formData as any)[f], formData);
       if (err) newErrors[f] = err;
       newTouched[f] = true;
     });
@@ -257,7 +293,9 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
   const isLastStep = currentStep === STEPS.length - 1;
   const isOptional = !STEPS[currentStep].required && !isLastStep;
 
-  const selectedOwner = proprietaires.find(p => p.id === formData.owner_id);
+  const isEntier = formData.modeLocation === 'entier';
+  // Le type d'immeuble change sur un immeuble existant : l'API vérifie les lots et baux.
+  const modeChanged = !!immeuble.id && (immeuble.modeLocation || 'lots') !== (formData.modeLocation || 'lots');
   const ownerLabel = (p: Proprietaire) =>
     p.type === 'individual' ? `${p.nom} ${p.prenom || ''}`.trim() : p.nom;
 
@@ -372,6 +410,56 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                     error={getError('nom')}
                   />
 
+                  {/* Type de location : par lots, ou en entier à un seul locataire */}
+                  <fieldset>
+                    <legend className="block text-sm font-semibold text-base-content/80 mb-1.5">
+                      Comment cet immeuble est-il loué ? <span className="text-error">*</span>
+                    </legend>
+                    <div role="radiogroup" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {MODES_LOCATION.map(mode => {
+                        const selected = (formData.modeLocation || 'lots') === mode.value;
+                        const ModeIcon = mode.icon;
+                        return (
+                          <label
+                            key={mode.value}
+                            className={[
+                              'flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition-all',
+                              'focus-within:ring-2 focus-within:ring-primary/30',
+                              selected ? 'border-primary bg-primary/5' : 'border-base-300 hover:border-base-content/30',
+                            ].join(' ')}
+                          >
+                            <input
+                              type="radio"
+                              name="modeLocation"
+                              value={mode.value}
+                              checked={selected}
+                              onChange={() => handleChange('modeLocation', mode.value)}
+                              className="radio radio-primary radio-sm mt-0.5"
+                            />
+                            <span className="min-w-0">
+                              <span className="flex items-center gap-1.5 text-sm font-semibold text-base-content">
+                                <ModeIcon size={15} aria-hidden="true" /> {mode.title}
+                              </span>
+                              <span className="block text-xs text-base-content/60 mt-0.5 leading-snug">
+                                {mode.description}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {modeChanged && (
+                      <p role="status" className="flex items-start gap-1.5 mt-2 text-xs text-base-content/70">
+                        <Info size={14} className="shrink-0 mt-px text-info" />
+                        <span>
+                          {isEntier
+                            ? "Possible seulement si l'immeuble n'a encore aucun lot."
+                            : "Possible seulement s'il n'y a pas de bail ni de réservation en cours. La fiche de location de l'immeuble sera mise à la corbeille."}
+                        </span>
+                      </p>
+                    )}
+                  </fieldset>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Select
                       label="Type de bien"
@@ -392,19 +480,29 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                     />
                   </div>
 
-                  <Input
-                    label="Nombre total de lots"
-                    type="number"
-                    min={1}
-                    placeholder="Ex : 12"
-                    value={formData.total_lots ?? ''}
-                    onChange={e => handleChange('total_lots',
-                      e.target.value === '' ? undefined : parseInt(e.target.value))}
-                    onBlur={() => handleBlur('total_lots')}
-                    required
-                    error={getError('total_lots')}
-                    helperText="Nombre total d'appartements / locaux dans ce bien"
-                  />
+                  {isEntier ? (
+                    <div className="flex items-start gap-2.5 p-3.5 bg-base-200 rounded-xl">
+                      <Info size={15} className="text-base-content/50 mt-0.5 flex-shrink-0" />
+                      <p className="text-sm text-base-content/70 leading-snug">
+                        Le loyer, les charges, la surface et les équipements se renseignent dans la
+                        <strong> fiche de location</strong> de l'immeuble, juste après l'enregistrement.
+                      </p>
+                    </div>
+                  ) : (
+                    <Input
+                      label="Nombre total de lots"
+                      type="number"
+                      min={1}
+                      placeholder="Ex : 12"
+                      value={formData.total_lots ?? ''}
+                      onChange={e => handleChange('total_lots',
+                        e.target.value === '' ? undefined : parseInt(e.target.value))}
+                      onBlur={() => handleBlur('total_lots')}
+                      required
+                      error={getError('total_lots')}
+                      helperText="Nombre total d'appartements / locaux dans ce bien"
+                    />
+                  )}
 
                   {/* Description */}
                   <div>
@@ -580,8 +678,8 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                           </p>
                         </div>
                         <div>
-                          <p className="text-[11px] text-base-content/50">Lots</p>
-                          <p className="font-medium">{formData.total_lots ?? '—'}</p>
+                          <p className="text-[11px] text-base-content/50">{isEntier ? 'Location' : 'Lots'}</p>
+                          <p className="font-medium">{isEntier ? 'En entier' : formData.total_lots ?? '—'}</p>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2 pt-1">
@@ -606,6 +704,36 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
               {/* ════════════ STEP 3 — MÉDIAS ════════════ */}
               {currentStep === 3 && (
                 <div className="space-y-6">
+
+                  {/* Page publique : seuls les immeubles loués en entier y sont présentés */}
+                  {isEntier ? (
+                    <div className="p-4 rounded-xl border border-base-300 space-y-1.5">
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="toggle toggle-primary toggle-sm mt-0.5"
+                          checked={formData.publie === true}
+                          onChange={e => handleChange('publie', e.target.checked)}
+                        />
+                        <span>
+                          <span className="flex items-center gap-1.5 text-sm font-semibold text-base-content">
+                            <Globe size={15} aria-hidden="true" /> Publier sur la page « Biens disponibles »
+                          </span>
+                          <span className="block text-xs text-base-content/60 mt-0.5 leading-snug">
+                            L'immeuble apparaît tant qu'il est libre, avec les photos et la vidéo cochées ci-dessous.
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-2.5 p-3.5 bg-base-200 rounded-xl">
+                      <Info size={15} className="text-base-content/50 mt-0.5 flex-shrink-0" />
+                      <p className="text-sm text-base-content/60 leading-snug">
+                        Sur la page publique, ce sont les <strong>lots</strong> de cet immeuble qui sont présentés,
+                        avec leurs propres photos.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Galerie photos */}
                   <div>
@@ -662,6 +790,24 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                                 Principale
                               </div>
                             )}
+
+                            {/* Immeuble entier : photo affichée ou non sur la page publique.
+                                Toujours visible (pas seulement au survol) : utilisable au doigt. */}
+                            {isEntier && (
+                              <label
+                                className="absolute top-1 left-1 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-base-100/90 text-[10px] font-semibold text-base-content cursor-pointer shadow-sm"
+                                title="Afficher sur la page publique"
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="checkbox checkbox-primary checkbox-xs"
+                                  checked={(formData.photosPubliques || []).includes(url)}
+                                  onChange={() => togglePhotoPublique(url)}
+                                  aria-label={`Photo ${index + 1} visible sur la page publique`}
+                                />
+                                Publique
+                              </label>
+                            )}
                           </div>
                         );
                       })}
@@ -692,6 +838,17 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                       onChange={e => handleChange('video_url', e.target.value)}
                       startIcon={<Video size={16} />}
                     />
+                    {isEntier && formData.video_url && (
+                      <label className="flex items-center gap-2 text-sm text-base-content/80 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-primary checkbox-sm"
+                          checked={formData.videoPublique === true}
+                          onChange={e => handleChange('videoPublique', e.target.checked)}
+                        />
+                        Afficher la vidéo sur la page publique
+                      </label>
+                    )}
                     <Input
                       label="URL Plan de masse"
                       placeholder="https://…"
@@ -771,7 +928,7 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                   className="flex items-center gap-2 border border-primary text-primary hover:bg-primary/5"
                 >
                   <Plus size={15} />
-                  Enregistrer & Ajouter lots
+                  {isEntier ? 'Enregistrer & renseigner la location' : 'Enregistrer & Ajouter lots'}
                 </Button>
               )}
 

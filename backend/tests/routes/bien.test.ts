@@ -102,7 +102,8 @@ describe('POST /api/biens/lots — owner_id hérité de l\'immeuble parent', () 
         // 1er appel : lookup de l'immeuble parent.
         expect(pool.query).toHaveBeenNthCalledWith(
             1,
-            expect.stringContaining('SELECT owner_id FROM buildings'),
+            // owner_id hérité + mode de l'immeuble (migration 070 : refus d'un lot dans un immeuble entier)
+            expect.stringContaining('SELECT owner_id, mode_location FROM buildings WHERE id = $1'),
             [5],
         );
         // 2e appel : l'INSERT — owner_id (2e paramètre positionnel) doit être

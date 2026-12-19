@@ -1729,6 +1729,40 @@ const MIGRATIONS: Migration[] = [
                 ADD COLUMN IF NOT EXISTS nb_salles_bain INTEGER,
                 ADD COLUMN IF NOT EXISTS equipements TEXT[];
         `
+    },
+    {
+        name: '070_immeubles_mode_location',
+        // Deux types d'immeubles :
+        //  - 'lots'   : l'immeuble contient des lots, loués séparément (comportement historique) ;
+        //  - 'entier' : l'immeuble est loué en entier à un seul locataire.
+        // Un immeuble « entier » est représenté par UN lot technique (est_immeuble_entier),
+        // créé par l'API : baux, paiements, réservations, EDL et tickets reposent tous sur
+        // lot_id, ils fonctionnent ainsi sans modification pour un immeuble entier.
+        // publie / photos_publiques / video_publique : ce que le gestionnaire choisit
+        // d'afficher sur la page publique (seuls les immeubles entiers y apparaissent).
+        // Tous les immeubles existants passent en 'lots' (choix validé par le client) :
+        // rien ne change pour leur gestion ; ils ne sont plus affichés comme immeubles
+        // sur la page publique tant que le gestionnaire ne les bascule pas en 'entier'.
+        sql: `
+            ALTER TABLE buildings
+                ADD COLUMN IF NOT EXISTS mode_location VARCHAR(20) NOT NULL DEFAULT 'lots',
+                ADD COLUMN IF NOT EXISTS publie BOOLEAN NOT NULL DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS photos_publiques JSONB NOT NULL DEFAULT '[]'::jsonb,
+                ADD COLUMN IF NOT EXISTS video_publique BOOLEAN NOT NULL DEFAULT FALSE;
+
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'buildings_mode_location_check') THEN
+                    ALTER TABLE buildings ADD CONSTRAINT buildings_mode_location_check
+                        CHECK (mode_location IN ('lots', 'entier'));
+                END IF;
+            END $$;
+
+            ALTER TABLE lots ADD COLUMN IF NOT EXISTS est_immeuble_entier BOOLEAN NOT NULL DEFAULT FALSE;
+
+            -- Au plus un lot « immeuble entier » actif par immeuble.
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_lots_unique_immeuble_entier
+                ON lots(building_id) WHERE est_immeuble_entier AND deleted_at IS NULL;
+        `
     }
 ];
 

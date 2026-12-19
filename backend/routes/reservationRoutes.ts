@@ -80,7 +80,18 @@ router.post('/public', validate(publicReservationRules), async (req: Request, re
             }
             deducedOwnerId = buildResult.rows[0].owner_id;
             descriptionReservation = `Immeuble: ${buildResult.rows[0].nom}. ` + descriptionReservation;
-            // actualLotId reste null
+            // Immeuble loué en entier (migration 070) : la réservation porte sur son lot
+            // technique, comme pour un lot. Sinon (ancien immeuble « par lots »), pas de lot.
+            const unique = await pool.query(
+                `SELECT l.id, l.loyer_mensuel FROM lots l JOIN buildings b ON b.id = l.building_id
+                  WHERE b.id = $1 AND b.mode_location = 'entier' AND l.est_immeuble_entier AND l.deleted_at IS NULL
+                  LIMIT 1`,
+                [dbId]
+            );
+            if (unique.rows[0]) {
+                actualLotId = unique.rows[0].id;
+                loyer = unique.rows[0].loyer_mensuel || 0;
+            }
         } else {
             const lotResult = await pool.query(
                 'SELECT l.loyer_mensuel, b.owner_id FROM lots l JOIN buildings b ON l.building_id = b.id WHERE l.id = $1',

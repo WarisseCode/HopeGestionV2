@@ -11,6 +11,11 @@ import { NotificationService } from '../services/notificationService';
 // Filtre d'isolation par propriétaire : version unique et testée (utils/ownerScope.ts).
 import { scopeByOwner } from '../utils/ownerScope';
 import { isLotEquipement, normalizeLotEquipements } from '../utils/lotEquipements';
+import { propertyLimitMessage } from '../middleware/subscriptionLimits';
+import {
+    isModeLocation, ModeLocation, LOT_IMMEUBLE_ENTIER_REF, STATUTS_BAIL_EN_COURS,
+    sanitizePhotosPubliques, toStringArray,
+} from '../utils/immeubleMode';
 
 dotenv.config();
 
@@ -28,6 +33,11 @@ const immeubleRules = [
     body('longitude').optional({ nullable: true, checkFalsy: true }).isFloat().withMessage('Longitude invalide'),
     body('gestionnaire_id').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1 }).withMessage('gestionnaire_id invalide'),
     body('photos').optional({ nullable: true }).isArray().withMessage('photos doit être un tableau'),
+    // Migration 070 : type d'immeuble et ce qui est publié sur la page publique.
+    body('modeLocation').optional().custom(isModeLocation).withMessage('Mode de location invalide (lots ou entier)'),
+    body('publie').optional().isBoolean({ strict: true }).withMessage('publie doit être vrai ou faux'),
+    body('photosPubliques').optional().isArray({ max: 10 }).withMessage('photosPubliques doit être une liste (10 au plus)'),
+    body('videoPublique').optional().isBoolean({ strict: true }).withMessage('videoPublique doit être vrai ou faux'),
 ];
 const lotRules = [
     body('id').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1 }).withMessage('id invalide'),
@@ -63,6 +73,132 @@ const lotOptionalValue = (key: string, value: unknown) => {
 };
 const bienIdParam = [param('id').isInt({ min: 1 }).withMessage('Identifiant invalide')];
 
+// Champs « type d'immeuble / publication » (migration 070). Comme pour les lots, ils ne sont
+// traités que s'ils sont présents dans la requête : l'application mobile et les anciens
+// onglets ne les envoient pas, et leur enregistrement ne doit rien changer à ces réglages.
+const IMMEUBLE_MODE_KEYS = ['modeLocation', 'publie', 'photosPubliques', 'videoPublique'] as const;
+
+const hasKey = (obj: unknown, key: string) =>
+    !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+
+const placeholders = (values: readonly string[], offset: number) =>
+    values.map((_, i) => `$${offset + i}`).join(', ');
+
+interface ModePlan {
+    nextMode: ModeLocation;
+    uniqueLotId: number | null;
+}
+
+/**
+ * Pré-contrôles d'un changement de type d'immeuble, AVANT toute écriture.
+ * Renvoie le plan à appliquer, ou l'erreur à retourner au client.
+ */
+async function planModeChange(
+    dbClient: any, req: AuthenticatedRequest, buildingId: number | null
+): Promise<{ plan?: ModePlan; error?: { status: number; message: string } }> {
+    let currentMode: ModeLocation = 'lots';
+    let uniqueLotId: number | null = null;
+    let otherLots = 0;
+
+    if (buildingId) {
+        const cur = await dbClient.query(
+            `SELECT b.mode_location,
+                    (SELECT l.id FROM lots l
+                      WHERE l.building_id = b.id AND l.est_immeuble_entier AND l.deleted_at IS NULL
+                      LIMIT 1) AS lot_unique_id,
+                    (SELECT COUNT(*) FROM lots l
+                      WHERE l.building_id = b.id AND NOT l.est_immeuble_entier AND l.deleted_at IS NULL) AS autres_lots
+               FROM buildings b WHERE b.id = $1`,
+            [buildingId]
+        );
+        const row = cur.rows[0] || {};
+        currentMode = isModeLocation(row.mode_location) ? row.mode_location : 'lots';
+        uniqueLotId = row.lot_unique_id ?? null;
+        otherLots = parseInt(row.autres_lots) || 0;
+    }
+
+    const nextMode: ModeLocation = isModeLocation(req.body.modeLocation) ? req.body.modeLocation : currentMode;
+
+    if (nextMode === 'entier' && !uniqueLotId) {
+        if (otherLots > 0) {
+            return { error: { status: 409, message:
+                `Cet immeuble contient déjà ${otherLots} lot(s). Supprimez-les avant de le louer en entier.` } };
+        }
+        // Le lot technique compte comme un bien dans la limite du forfait.
+        const limit = await propertyLimitMessage(req.userId as number, req.userRole);
+        if (limit) return { error: { status: 403, message: limit } };
+    }
+
+    if (nextMode === 'lots' && uniqueLotId) {
+        const leases = await dbClient.query(
+            `SELECT COUNT(*) AS n FROM leases
+              WHERE lot_id = $1 AND deleted_at IS NULL AND statut IN (${placeholders(STATUTS_BAIL_EN_COURS, 2)})`,
+            [uniqueLotId, ...STATUTS_BAIL_EN_COURS]
+        );
+        if (parseInt(leases.rows[0]?.n) > 0) {
+            return { error: { status: 409, message:
+                "Cet immeuble a un bail ou une réservation en cours : il ne peut pas repasser en location par lots." } };
+        }
+    }
+
+    return { plan: { nextMode, uniqueLotId } };
+}
+
+/**
+ * Applique type d'immeuble et publication après l'INSERT/UPDATE principal (même transaction) :
+ * crée le lot technique d'un immeuble entier, ou le met à la corbeille au retour en « par lots ».
+ */
+async function applyModeAndPublication(
+    dbClient: any, req: AuthenticatedRequest, saved: any, plan: ModePlan
+): Promise<any> {
+    const body = req.body;
+    const entier = plan.nextMode === 'entier';
+    const photos = hasKey(body, 'photos') ? body.photos : saved.photos;
+
+    const sets: string[] = ['mode_location = $2'];
+    const params: any[] = [saved.id, plan.nextMode];
+    const add = (column: string, value: any) => { params.push(value); sets.push(`${column} = $${params.length}`); };
+
+    // Seuls les immeubles entiers sont publiés : un immeuble « par lots » est dépublié.
+    if (!entier) add('publie', false);
+    else if (hasKey(body, 'publie')) add('publie', body.publie === true);
+
+    if (hasKey(body, 'photosPubliques') || hasKey(body, 'photos')) {
+        const selected = hasKey(body, 'photosPubliques') ? body.photosPubliques : saved.photos_publiques;
+        add('photos_publiques', JSON.stringify(sanitizePhotosPubliques(selected, photos)));
+    }
+    if (hasKey(body, 'videoPublique')) add('video_publique', body.videoPublique === true && !!saved.video_url);
+    if (entier) add('total_lots', 1);
+
+    const updated = await dbClient.query(
+        `UPDATE buildings SET ${sets.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`,
+        params
+    );
+    const building = updated.rows[0] || saved;
+
+    let lotUniqueId = plan.uniqueLotId;
+    if (entier && !lotUniqueId) {
+        // Lot technique : loyer à 0 et statut « disponible » ; le gestionnaire renseigne
+        // ensuite loyer, charges, surface… dans la fiche (formulaire de lot habituel).
+        const lot = await dbClient.query(
+            `INSERT INTO lots (building_id, owner_id, ref_lot, type, loyer_mensuel, statut, est_immeuble_entier)
+             VALUES ($1, $2, $3, $4, 0, 'disponible', TRUE)
+             RETURNING id`,
+            [building.id, building.owner_id, LOT_IMMEUBLE_ENTIER_REF, building.type || 'Immeuble']
+        );
+        lotUniqueId = lot.rows[0].id;
+    } else if (!entier && lotUniqueId) {
+        // Corbeille plutôt que suppression : les anciens baux et paiements restent rattachés.
+        await dbClient.query(
+            'UPDATE lots SET deleted_at = NOW(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL',
+            [lotUniqueId, req.userId]
+        );
+        lotUniqueId = null;
+    }
+
+    return { ...building, lotUniqueId };
+}
+
 // Repli sur 1 étage uniquement si la valeur est absente : `nombre_etages || 1`
 // transformait 0 (plain-pied, accepté par immeubleRules : isInt({ min: 0 })) en 1.
 const etagesOuDefaut = (value: unknown) =>
@@ -97,6 +233,9 @@ router.get('/immeubles', permissions.canRead('biens'), tenantGuard, async (req: 
                 b.photo_url as photo, b.owner_id, b.latitude, b.longitude,
                 b.quartier, b.gestionnaire_id, b.statut, b.photos, b.video_url,
                 b.plan_masse_url, b.nombre_etages, b.total_lots,
+                b.mode_location as "modeLocation", b.publie,
+                b.photos_publiques as "photosPubliques", b.video_publique as "videoPublique",
+                MAX(CASE WHEN l.est_immeuble_entier THEN l.id END) as "lotUniqueId",
                 o.name as owner_name, o.first_name as owner_first_name, o.type as owner_type,
                 g.nom as gestionnaire_name,
                 COUNT(l.id) as nb_lots,
@@ -136,6 +275,11 @@ router.get('/immeubles', permissions.canRead('biens'), tenantGuard, async (req: 
 
             return {
                 ...immeuble,
+                modeLocation: isModeLocation(immeuble.modeLocation) ? immeuble.modeLocation : 'lots',
+                publie: immeuble.publie === true,
+                photosPubliques: toStringArray(immeuble.photosPubliques),
+                videoPublique: immeuble.videoPublique === true,
+                lotUniqueId: immeuble.lotUniqueId ?? null,
                 nbLots: totalLots,
                 // Nouveau champ : lots réellement créés (hors corbeille). `nbLots`
                 // (capacité déclarée, repli sur les lots créés) reste inchangé pour le web.
@@ -187,7 +331,8 @@ router.get('/lots', permissions.canRead('biens'), tenantGuard, async (req: Authe
                 l.nb_chambres as "nbChambres", l.nb_salles_bain as "nbSallesBain", l.equipements,
                 l.loyer_mensuel as loyer, l.charges_mensuelles as charges,
                 l.periodicite, l.caution, l.avance, l.prix_vente, l.modalite_vente,
-                l.duree_echelonnement, l.photos, l.statut, l.date_disponibilite, l.description
+                l.duree_echelonnement, l.photos, l.statut, l.date_disponibilite, l.description,
+                l.est_immeuble_entier as "estImmeubleEntier"
              FROM lots l
              JOIN buildings b ON l.building_id = b.id
              LEFT JOIN owners o ON b.owner_id = o.id
@@ -209,7 +354,8 @@ router.get('/lots', permissions.canRead('biens'), tenantGuard, async (req: Authe
             nbSallesBain: lot.nbSallesBain ?? null,
             equipements: normalizeLotEquipements(lot.equipements),
             avance: parseInt(lot.avance) || 1,
-            photos: lot.photos || []
+            photos: lot.photos || [],
+            estImmeubleEntier: lot.estImmeubleEntier === true
         }));
 
         res.status(200).json({ lots });
@@ -233,9 +379,20 @@ router.post('/immeubles', permissions.canWrite('biens'), tenantGuard, validate(i
         total_lots, photo
     } = req.body;
 
+    // Type d'immeuble / publication envoyés ? Sinon, chemin historique strictement inchangé
+    // (mêmes requêtes, pas de transaction) : clients mobiles et anciens onglets.
+    const touchesMode = IMMEUBLE_MODE_KEYS.some(k => hasKey(req.body, k));
+    let plan: ModePlan | undefined;
+    let inTransaction = false;
+    const rollback = async () => {
+        if (inTransaction) { inTransaction = false; await dbClient.query('ROLLBACK').catch(() => undefined); }
+    };
+
     try {
         // [PATTERN RLS] - Plus de accessCheck Manuel avec owner_user ! 
         // Si l'utilisateur n'a pas les droits sur l'ID de l'immeuble, le RETURNING renvoie 0 lignes
+
+        let saved: any;
 
         if (id) {
             // [SÉCURITÉ] Filtre propriétaire explicite (pas seulement la RLS) : un immeuble
@@ -254,6 +411,14 @@ router.post('/immeubles', permissions.canWrite('biens'), tenantGuard, validate(i
             // un owner_id résolu différent de l'actuel est refusé (pas d'écrasement silencieux).
             if (!isAdmin && strictOwnerId != null && Number(strictOwnerId) !== Number(current.rows[0].owner_id)) {
                 return res.status(403).json({ message: "Vous ne pouvez pas transférer cet immeuble à un autre propriétaire." });
+            }
+
+            if (touchesMode) {
+                const check = await planModeChange(dbClient, req, Number(id));
+                if (check.error) return res.status(check.error.status).json({ message: check.error.message });
+                plan = check.plan;
+                await dbClient.query('BEGIN');
+                inTransaction = true;
             }
 
             const updateParams: any[] = [nom, type, adresse, ville, pays, description, strictOwnerId,
@@ -288,10 +453,19 @@ router.post('/immeubles', permissions.canWrite('biens'), tenantGuard, validate(i
             );
 
             if (result.rows.length === 0) {
+                await rollback();
                 return res.status(404).json({ message: 'Immeuble non trouvé ou accès non autorisé.' });
             }
-            res.status(200).json(result.rows[0]);
+            saved = result.rows[0];
         } else {
+            if (touchesMode) {
+                const check = await planModeChange(dbClient, req, null);
+                if (check.error) return res.status(check.error.status).json({ message: check.error.message });
+                plan = check.plan;
+                await dbClient.query('BEGIN');
+                inTransaction = true;
+            }
+
             // Création
             const result = await dbClient.query(
                 `INSERT INTO buildings (owner_id, nom, type, adresse, ville, pays, description,
@@ -304,9 +478,17 @@ router.post('/immeubles', permissions.canWrite('biens'), tenantGuard, validate(i
                  photos ? JSON.stringify(photos) : '[]', video_url || null, plan_masse_url || null, etagesOuDefaut(nombre_etages),
                  photo || null, total_lots || 0]
             );
-            res.status(200).json(result.rows[0]);
+            saved = result.rows[0];
         }
+
+        if (plan) {
+            saved = await applyModeAndPublication(dbClient, req, saved, plan);
+            await dbClient.query('COMMIT');
+            inTransaction = false;
+        }
+        res.status(200).json(saved);
     } catch (error) {
+        await rollback();
         console.error('Erreur sauvegarde immeuble:', error);
         res.status(500).json({ message: 'Erreur serveur lors de la sauvegarde.' });
     }
@@ -354,13 +536,27 @@ router.post('/lots', permissions.canWrite('biens'), checkPropertyLimit, tenantGu
         // n'est pas visible pour cette session) — remplace la vérification
         // croisée manuelle qu'on ferait sans RLS.
         const buildingOwnerRes = await dbClient.query(
-            `SELECT owner_id FROM buildings WHERE id = $1`,
+            `SELECT owner_id, mode_location FROM buildings WHERE id = $1`,
             [targetBuildingId]
         );
         if (buildingOwnerRes.rows.length === 0) {
             return res.status(400).json({ message: 'Immeuble invalide, introuvable ou non autorisé.' });
         }
         const inheritedOwnerId = buildingOwnerRes.rows[0].owner_id;
+        const targetIsEntier = buildingOwnerRes.rows[0].mode_location === 'entier';
+
+        // Un immeuble loué en entier n'a qu'un lot, créé par l'API (POST /immeubles).
+        if (!id && targetIsEntier) {
+            return res.status(400).json({
+                message: "Cet immeuble est loué en entier : on ne peut pas y ajouter de lot. Modifiez l'immeuble pour le passer en location par lots.",
+            });
+        }
+        // Mise à jour : le lot technique d'un immeuble entier reste dans son immeuble, et un
+        // lot ordinaire ne peut pas être déplacé dans un immeuble entier. Contrôlé dans le
+        // WHERE de l'UPDATE (atomique, sans requête supplémentaire) : 0 ligne → refus.
+        const lotKindClause = targetIsEntier
+            ? ' AND est_immeuble_entier AND building_id = $19'
+            : ' AND NOT est_immeuble_entier';
 
         // Nouveaux champs présents dans la requête → ajoutés au SET ($22, $23…) ; absents → inchangés.
         const presentOptional = LOT_OPTIONAL_FIELDS.filter(f =>
@@ -376,7 +572,7 @@ router.post('/lots', permissions.canWrite('biens'), checkPropertyLimit, tenantGu
                      prix_vente = $12, modalite_vente = $13, duree_echelonnement = $14,
                      photos = $15, statut = $16, date_disponibilite = $17, description = $18, building_id = $19,
                      owner_id = $20, updated_at = CURRENT_TIMESTAMP${optionalSet}
-                 WHERE id = $21
+                 WHERE id = $21${lotKindClause}
                  RETURNING *`,
                 [reference, type, etage, bloc || null, superficie, nbPieces,
                  loyer, charges, periodicite || 'mensuel', caution || 0, avance || 1,
@@ -386,7 +582,11 @@ router.post('/lots', permissions.canWrite('biens'), checkPropertyLimit, tenantGu
             );
 
             if (result.rows.length === 0) {
-                return res.status(404).json({ message: 'Lot non trouvé ou non autorisé.' });
+                return res.status(404).json({
+                    message: targetIsEntier
+                        ? "Lot non trouvé, non autorisé, ou impossible à placer dans un immeuble loué en entier."
+                        : 'Lot non trouvé ou non autorisé.',
+                });
             }
             res.status(200).json(result.rows[0]);
         } else {
@@ -422,10 +622,23 @@ router.delete('/immeubles/:id', permissions.canWrite('biens'), tenantGuard, vali
     const immeubleId = parseInt(req.params.id || '0', 10);
 
     try {
-        // On ne compte que les lots actifs (non déjà en corbeille).
-        const lotsCheck = await dbClient.query('SELECT COUNT(*) as count FROM lots WHERE building_id = $1 AND deleted_at IS NULL', [immeubleId]);
+        // On ne compte que les lots actifs (non déjà en corbeille). Le lot technique d'un
+        // immeuble loué en entier n'est pas un lot « à supprimer d'abord » : il suit l'immeuble.
+        const lotsCheck = await dbClient.query('SELECT COUNT(*) as count FROM lots WHERE building_id = $1 AND deleted_at IS NULL AND NOT est_immeuble_entier', [immeubleId]);
         if (parseInt(lotsCheck.rows[0].count) > 0) {
             return res.status(409).json({ message: `Impossible de supprimer : ${lotsCheck.rows[0].count} lot(s) sont rattachés à cet immeuble. Supprimez-les d'abord.` });
+        }
+
+        // Immeuble entier : refus si un bail ou une réservation est en cours sur son lot.
+        const enCours = await dbClient.query(
+            `SELECT COUNT(*) AS n FROM leases le
+               JOIN lots l ON l.id = le.lot_id
+              WHERE l.building_id = $1 AND l.est_immeuble_entier AND l.deleted_at IS NULL
+                AND le.deleted_at IS NULL AND le.statut IN (${placeholders(STATUTS_BAIL_EN_COURS, 2)})`,
+            [immeubleId, ...STATUTS_BAIL_EN_COURS]
+        );
+        if (parseInt(enCours.rows[0]?.n) > 0) {
+            return res.status(409).json({ message: "Impossible de supprimer : un bail ou une réservation est en cours sur cet immeuble." });
         }
 
         // Soft-delete : déplacé vers la corbeille (récupérable), pas de suppression définitive.
@@ -437,6 +650,11 @@ router.delete('/immeubles/:id', permissions.canWrite('biens'), tenantGuard, vali
         if (result.rowCount === 0) {
             return res.status(404).json({ message: 'Immeuble introuvable ou accès refusé.' });
         }
+        // Le lot technique part à la corbeille avec l'immeuble (restauré avec lui, cf. trashRoutes).
+        await dbClient.query(
+            'UPDATE lots SET deleted_at = NOW(), deleted_by = $2 WHERE building_id = $1 AND est_immeuble_entier AND deleted_at IS NULL',
+            [immeubleId, req.userId]
+        );
         // Élément critique → alerte les administrateurs (CdC §XVII).
         NotificationService.notifyAdmins(
             'Suppression d\'un immeuble',
@@ -456,12 +674,19 @@ router.delete('/lots/:id', permissions.canWrite('biens'), tenantGuard, validate(
 
     try {
         // Soft-delete : déplacé vers la corbeille (récupérable).
+        // Le lot technique d'un immeuble entier ne se supprime pas seul (NOT est_immeuble_entier).
         const result = await dbClient.query(
-            'UPDATE lots SET deleted_at = NOW(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
+            'UPDATE lots SET deleted_at = NOW(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL AND NOT est_immeuble_entier RETURNING id',
             [lotId, req.userId]
         );
 
         if (result.rowCount === 0) {
+            const unique = await dbClient.query('SELECT est_immeuble_entier FROM lots WHERE id = $1 AND deleted_at IS NULL', [lotId]);
+            if (unique.rows[0]?.est_immeuble_entier === true) {
+                return res.status(409).json({
+                    message: "Ce lot représente un immeuble loué en entier : supprimez l'immeuble, ou passez-le en location par lots.",
+                });
+            }
             return res.status(404).json({ message: 'Lot introuvable ou accès refusé.' });
         }
         res.status(200).json({ message: 'Lot déplacé vers la corbeille.' });

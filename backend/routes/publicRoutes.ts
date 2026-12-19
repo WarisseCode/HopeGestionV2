@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import pool from '../db/database';
 import { getMaintenanceStatus, emergencyDisableMaintenance } from '../middleware/maintenanceMiddleware';
 import { lotEquipementLabels } from '../utils/lotEquipements';
+import { sanitizePhotosPubliques, toStringArray } from '../utils/immeubleMode';
 
 const router = Router();
 
@@ -24,7 +25,11 @@ router.get('/lots', async (req: Request, res: Response) => {
     try {
         await client.query("SELECT set_config('app.current_owner_id', '-1', true)");
 
-        // 1. Récupérer les lots libres de tous les immeubles non inactifs
+        // Page publique (migration 070) : ce sont les LOTS qui sont mis en avant.
+        // Un immeuble n'apparaît que s'il est loué en entier ET publié par le gestionnaire,
+        // avec les photos / la vidéo qu'il a cochées.
+
+        // 1. Lots libres des immeubles loués par lots
         const lotsResult = await client.query(`
             SELECT
                 l.id,
@@ -51,23 +56,35 @@ router.get('/lots', async (req: Request, res: Response) => {
             WHERE LOWER(l.statut) IN ('libre', 'vacant', 'disponible')
               -- Corbeille : mêmes filtres que GET /api/biens/lots (dashboard).
               AND l.deleted_at IS NULL AND b.deleted_at IS NULL
+              -- Le lot technique d'un immeuble entier est présenté comme l'immeuble (point 2).
+              AND NOT l.est_immeuble_entier AND b.mode_location = 'lots'
             ORDER BY l.id DESC
         `);
 
-        // 2. Récupérer les immeubles actifs ou libres (entiers à louer/visiter)
-        // surface = somme des surfaces des lots libres ; loyer = loyer minimum non nul
+        // 2. Immeubles loués en entier, publiés, dont le lot technique est libre.
+        // Loyer, surface, pièces, équipements : ceux du lot technique (renseignés dans sa fiche).
+        // id = id du lot technique : une réservation depuis la page publique crée donc un vrai
+        // bail sur ce lot (avant, une réservation d'immeuble n'était rattachée à aucun lot).
         const buildingsResult = await client.query(`
             SELECT
-                b.id,
+                l.id,
+                l.ref_lot,
+                b.id as building_id,
                 b.nom as titre,
                 b.type,
-                b.description,
-                COALESCE(SUM(l.surface), 0) as surface,
-                COALESCE(MIN(CASE WHEN l.loyer_mensuel > 0 THEN l.loyer_mensuel END), 0) as loyer_mensuel,
-                b.total_lots as nb_pieces,
+                COALESCE(NULLIF(b.description, ''), l.description) as description,
+                l.surface,
+                l.loyer_mensuel,
+                l.nb_pieces,
+                l.nb_chambres,
+                l.nb_salles_bain,
+                l.equipements,
                 'entier' as etage,
-                b.statut,
+                l.statut,
                 b.photos,
+                b.photos_publiques,
+                b.video_url,
+                b.video_publique,
                 b.nom as immeuble_nom,
                 b.adresse as immeuble_adresse,
                 b.ville,
@@ -75,25 +92,23 @@ router.get('/lots', async (req: Request, res: Response) => {
                 b.latitude,
                 b.longitude
             FROM buildings b
-            -- Corbeille : mêmes filtres que GET /api/biens/immeubles (dashboard) —
-            -- lots supprimés exclus dans la jointure (agrégats surface/loyer),
-            -- immeubles supprimés exclus par la clause de filtre ci-dessous.
-            LEFT JOIN lots l ON l.building_id = b.id
-                AND LOWER(l.statut) IN ('libre', 'vacant', 'disponible')
+            JOIN lots l ON l.building_id = b.id
+                AND l.est_immeuble_entier
                 AND l.deleted_at IS NULL
             WHERE b.deleted_at IS NULL
-            GROUP BY b.id, b.nom, b.type, b.description, b.total_lots,
-                     b.statut, b.photos, b.adresse, b.ville, b.quartier,
-                     b.latitude, b.longitude
+              AND b.mode_location = 'entier'
+              AND b.publie
+              AND LOWER(l.statut) IN ('libre', 'vacant', 'disponible')
             ORDER BY b.id DESC
         `);
         
         // Transform lots data to match frontend expectations
         const formatItem = (item: any, isBuilding: boolean = false) => {
-            let photos: string[] = [];
-            if (item.photos && item.photos.length > 0) {
-                photos = Array.isArray(item.photos) ? item.photos : [item.photos];
-            }
+            // Immeuble entier : uniquement les photos cochées par le gestionnaire (et encore
+            // présentes dans sa galerie). Lot : ses photos.
+            const photos: string[] = isBuilding
+                ? sanitizePhotosPubliques(item.photos_publiques, item.photos)
+                : toStringArray(item.photos);
             // Pas de photo -> null (même convention que immeuble.photo côté dashboard) :
             // le frontend affiche alors un visuel neutre, jamais une photo générique.
             const imageUrl: string | null = photos[0] || null;
@@ -103,7 +118,10 @@ router.get('/lots', async (req: Request, res: Response) => {
             
             const titre = isBuilding 
                 ? (item.titre || `${typeLabel} ${location}`) 
-                : (item.description && item.description.length > 10 ? `${typeLabel} ${location}` : `${typeLabel} ${item.surface ? `${item.surface}m²` : ''} ${location}`);
+                // Surface « 0.00 » (chaîne non vide, donc vraie) : pas de « 0.00m² » dans le titre.
+                : [typeLabel,
+                   !(item.description && item.description.length > 10) && Number(item.surface) > 0 ? `${item.surface}m²` : '',
+                   location].filter(Boolean).join(' ');
 
             // Équipements : uniquement ceux cochés par le gestionnaire (lots.equipements).
             // Ils étaient auparavant déduits du type de bien, donc affichés sans être vrais.
@@ -111,9 +129,10 @@ router.get('/lots', async (req: Request, res: Response) => {
             const amenities = lotEquipementLabels(item.equipements);
 
             return {
-                id: isBuilding ? `b-${item.id}` : item.id, // Prevent duplicate IDs between lots and buildings in React lists
+                id: item.id,
                 originalId: item.id,
                 isBuilding,
+                buildingId: isBuilding ? item.building_id : undefined,
                 ref_lot: item.ref_lot || `B-${item.id}`,
                 type: typeLabel,
                 titre: titre.replace(/\s+/g, ' ').trim(),
@@ -142,6 +161,8 @@ router.get('/lots', async (req: Request, res: Response) => {
                 longitude: toCoordinate(item.longitude),
                 image: imageUrl,
                 photos,
+                // Vidéo de l'immeuble seulement si le gestionnaire l'a cochée.
+                video: isBuilding && item.video_publique && item.video_url ? item.video_url : null,
                 disponible: true,
                 amenities
             };
@@ -174,11 +195,26 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'ID requis' });
         }
 
-        const isBuilding = id.startsWith('b-');
-        const dbId = isBuilding ? parseInt(id.replace('b-', '')) : parseInt(id);
+        let isBuilding = id.startsWith('b-');
+        let dbId = isBuilding ? parseInt(id.replace('b-', '')) : parseInt(id);
 
         if (isNaN(dbId)) {
             return res.status(400).json({ message: 'ID invalide' });
+        }
+
+        // Ancien lien « b-<immeuble> » : si l'immeuble est loué en entier, on sert la fiche
+        // de son lot technique (même contenu que la page publique, réservation possible).
+        if (isBuilding) {
+            const unique = await client.query(
+                `SELECT l.id FROM lots l JOIN buildings b ON b.id = l.building_id
+                  WHERE b.id = $1 AND b.mode_location = 'entier' AND l.est_immeuble_entier AND l.deleted_at IS NULL
+                  LIMIT 1`,
+                [dbId]
+            );
+            if (unique.rows[0]?.id) {
+                isBuilding = false;
+                dbId = unique.rows[0].id;
+            }
         }
 
         if (isBuilding) {
@@ -236,6 +272,14 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
                 l.etage,
                 l.statut,
                 l.photos,
+                l.est_immeuble_entier,
+                b.id as building_id,
+                b.type as building_type,
+                b.description as building_description,
+                b.photos as building_photos,
+                b.photos_publiques,
+                b.video_url,
+                b.video_publique,
                 b.nom as immeuble_nom,
                 b.adresse as immeuble_adresse,
                 b.ville,
@@ -254,17 +298,23 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
         }
 
         const lot = result.rows[0];
-        let imageUrl: string | null = null;
-        if (lot.photos && lot.photos.length > 0) {
-            const photos = Array.isArray(lot.photos) ? lot.photos : [lot.photos];
-            if (photos[0]) imageUrl = photos[0];
-        }
+        // Lot technique d'un immeuble entier : présenté comme l'immeuble (nom, description,
+        // photos cochées par le gestionnaire, vidéo si cochée).
+        const entier = lot.est_immeuble_entier === true;
+        const photos: string[] = entier
+            ? sanitizePhotosPubliques(lot.photos_publiques, lot.building_photos)
+            : toStringArray(lot.photos);
+        const imageUrl: string | null = photos[0] || null;
 
         res.json({
             id: lot.id,
             ref_lot: lot.ref_lot,
-            type: lot.type || 'Appartement',
-            description: lot.description || `${lot.type} de ${lot.surface}m²`,
+            isBuilding: entier,
+            buildingId: entier ? lot.building_id : undefined,
+            titre: entier ? lot.immeuble_nom : undefined,
+            type: (entier ? lot.building_type : lot.type) || 'Appartement',
+            description: (entier ? lot.building_description || lot.description : lot.description)
+                || [lot.type, Number(lot.surface) > 0 ? `de ${lot.surface}m²` : ''].filter(Boolean).join(' '),
             surface: lot.surface || 0,
             loyer: lot.loyer_mensuel || 0,
             pieces: lot.nb_pieces || 0,
@@ -278,6 +328,8 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
             latitude: toCoordinate(lot.latitude),
             longitude: toCoordinate(lot.longitude),
             image: imageUrl,
+            photos,
+            video: entier && lot.video_publique && lot.video_url ? lot.video_url : null,
             statut: lot.statut,
             proprietaire: lot.proprietaire_nom
         });

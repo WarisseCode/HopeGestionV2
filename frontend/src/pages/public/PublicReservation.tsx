@@ -40,7 +40,8 @@ const PublicReservation: React.FC = () => {
                         id: data.id,
                         ref_lot: data.ref_lot,
                         type: data.type,
-                        description: data.description,
+                        // Immeuble loué en entier : on affiche son nom plutôt que la description
+                        description: data.isBuilding && data.titre ? data.titre : data.description,
                         surface: data.surface,
                         loyer_actuel: data.loyer,
                         // Ville/quartier peuvent être vides : on n'affiche que les parties renseignées

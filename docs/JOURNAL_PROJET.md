@@ -2110,3 +2110,37 @@ Mis à jour automatiquement après chaque tâche.
   - Tests Playwright sur une base locale : page publique sur ordinateur et sur mobile, sans débordement horizontal ; formulaire du gestionnaire, dont un enregistrement complet vérifié en base ; fiche du lot.
   - Les lots existants n'auront aucun équipement ni nombre de chambres tant que les gestionnaires ne les auront pas renseignés.
 - **Remplace / modifie** : aucune entrée (les équipements déduits du type n'avaient pas d'entrée dédiée)
+
+### T-125 : Immeubles « par lots » ou « loués en entier », page publique centrée sur les lots
+- **Date** : 2026-12-19
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Un immeuble a maintenant un type : « par lots » (un locataire par lot, comportement actuel) ou « loué en entier » (un seul locataire pour tout le bâtiment, par exemple une entreprise). La page « Biens disponibles » montre les lots. Un immeuble n'y apparaît que s'il est loué en entier, publié par le gestionnaire et libre, avec les photos et la vidéo que le gestionnaire a cochées.
+- **Fichiers touchés** :
+  - Backend : backend/scripts/runMigrations.ts (migration 070), backend/utils/immeubleMode.ts (nouveau), backend/middleware/subscriptionLimits.ts, backend/routes/bienRoutes.ts, backend/routes/publicRoutes.ts, backend/routes/reservationRoutes.ts, backend/routes/trashRoutes.ts.
+  - Types partagés : shared/types/index.ts, packages/shared-types/src/index.ts.
+  - Frontend : frontend/src/components/biens/ImmeubleForm.tsx, frontend/src/pages/Biens.tsx, frontend/src/pages/public/BiensPublicsPage.tsx, frontend/src/pages/public/PublicReservation.tsx, frontend/src/components/public/PropertyCarousel.tsx, frontend/src/i18n/locales/fr.json, frontend/src/i18n/locales/en.json.
+  - Tests : backend/tests/routes/bien.modeLocation.test.ts (nouveau), bien.test.ts, lotDetails.test.ts, public.trashFilter.test.ts.
+- **Décisions & justifications** :
+  - Migration 070 ajoute à buildings les colonnes mode_location ('lots' par défaut), publie, photos_publiques et video_publique, et à lots la colonne est_immeuble_entier, avec un index unique pour un seul lot technique actif par immeuble.
+  - Tous les immeubles existants passent en « par lots », comme le gestionnaire l'a choisi. Ils quittent donc la page publique en tant qu'immeubles ; leurs lots libres y restent.
+  - Un immeuble loué en entier reçoit un « lot technique » (référence « Immeuble entier ») créé dans la même transaction que l'immeuble. Les baux, paiements, réservations, états des lieux et tickets sont tous rattachés à un lot : ce lot permet de les réutiliser sans rien changer. Il compte pour 1 bien dans la limite du forfait.
+  - Ce lot corrige aussi un bug : une réservation publique d'un immeuble créait un bail sans lot (lot_id NULL). Elle crée maintenant un bail sur le lot technique. Les anciens liens « b-N » restent pris en charge.
+  - Règles côté serveur :
+    - pas de passage en entier si l'immeuble a déjà des lots (409) ;
+    - pas de retour en « par lots » avec un bail ou une réservation en cours (409) ;
+    - pas d'ajout de lot dans un immeuble entier (400) ;
+    - le lot technique ne se supprime pas seul (409) ; il suit l'immeuble en corbeille et à la restauration ;
+    - les photos publiques sont limitées à celles de la galerie ;
+    - la vidéo n'est publiée que si une URL existe.
+  - Compatibilité : un client qui n'envoie pas les nouveaux champs (application mobile, ancien onglet) garde exactement l'ancien chemin, sans transaction.
+  - Page publique : « À partir de » devient « Immeuble entier », car le loyer affiché est celui du lot technique. La vidéo s'ouvre par un lien externe et non dans une iframe, que la CSP (frame-src) bloquerait.
+  - Correction au passage : le titre d'un lot sans surface affichait « 0.00m² » (la chaîne « 0.00 » était considérée comme vraie).
+- **Problèmes rencontrés** :
+  - Les tests existants attendaient l'ancien texte SQL ; ils ont été adaptés.
+  - Vérifications :
+    - Jest : 602 tests sur 602 passent.
+    - tsc backend et frontend, build Vite : OK.
+    - ESLint : pas plus d'erreurs que sur main.
+    - Parcours Playwright sur une base locale (création d'un immeuble entier, publication, choix des photos et de la vidéo, page publique, réservation), sur ordinateur et sur mobile, sans débordement horizontal.
+- **Remplace / modifie** : T-124 (page « Biens disponibles »)

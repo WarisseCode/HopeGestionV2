@@ -44,6 +44,40 @@ export async function getUserSubscriptionDetails(userId: number) {
 }
 
 /**
+ * Message d'erreur si l'utilisateur ne peut plus ajouter de bien (lot) à cause de son plan,
+ * null sinon. Partagé par checkPropertyLimit et par la création automatique du lot
+ * « immeuble entier » (POST /api/biens/immeubles), qui ajoute aussi un bien.
+ */
+export const propertyLimitMessage = async (userId: number, userRole?: string): Promise<string | null> => {
+    // Administrateurs non soumis aux limites
+    if (userRole === 'admin') return null;
+
+    const sub = await getUserSubscriptionDetails(userId);
+
+    // Illimité
+    if (sub.max_properties === -1) return null;
+
+    // Compter les lots existants (un immeuble vide compte 0 lot mais l'usage est aux lots)
+    // Les "biens" dans l'UI désignent souvent le "lot". Si on compte les "buildings", on limitera trop.
+    // On va compter tous les "lots" liés aux propriétaires appartenant au "gestionnaire/user"
+    const countQuery = `
+        SELECT COUNT(l.id) as total_lots
+        FROM lots l
+        JOIN buildings b ON l.building_id = b.id
+        JOIN owner_user ou ON b.owner_id = ou.owner_id
+        WHERE ou.user_id = $1 AND ou.is_active = TRUE
+    `;
+
+    const countResult = await pool.query(countQuery, [userId]);
+    const currentCount = parseInt(countResult.rows[0].total_lots);
+
+    if (currentCount >= sub.max_properties) {
+        return `Limite atteinte. Votre plan (${sub.plan_name}) permet un maximum de ${sub.max_properties} biens. Passez au plan Pro pour débloquer cette limite.`;
+    }
+    return null;
+};
+
+/**
  * Middleware pour bloquer la création de BIENS (Immeubles + Lots)
  * si la limite du plan est atteinte.
  */
@@ -52,43 +86,14 @@ export const checkPropertyLimit = async (req: AuthenticatedRequest, res: Respons
         const userId = req.userId;
         if (!userId) return res.status(401).json({ message: 'Non authentifié' });
 
-        // Administrateurs non soumis aux limites
-        if (req.userRole === 'admin') {
-            return next();
-        }
-
-        const sub = await getUserSubscriptionDetails(userId);
-        
-        // Illimité
-        if (sub.max_properties === -1) {
-            return next();
-        }
-
         // On ne vérifie la limite que lors de la CRÉATION
         // Si req.body.id est présent, c'est une modification d'un bien/lot existant
         if (req.body && req.body.id) {
             return next();
         }
 
-        // Compter les lots existants (un immeuble vide compte 0 lot mais l'usage est aux lots)
-        // Les "biens" dans l'UI désignent souvent le "lot". Si on compte les "buildings", on limitera trop.
-        // On va compter tous les "lots" liés aux propriétaires appartenant au "gestionnaire/user"
-        const countQuery = `
-            SELECT COUNT(l.id) as total_lots
-            FROM lots l
-            JOIN buildings b ON l.building_id = b.id
-            JOIN owner_user ou ON b.owner_id = ou.owner_id
-            WHERE ou.user_id = $1 AND ou.is_active = TRUE
-        `;
-        
-        const countResult = await pool.query(countQuery, [userId]);
-        const currentCount = parseInt(countResult.rows[0].total_lots);
-
-        if (currentCount >= sub.max_properties) {
-             return res.status(403).json({ 
-                 message: `Limite atteinte. Votre plan (${sub.plan_name}) permet un maximum de ${sub.max_properties} biens. Passez au plan Pro pour débloquer cette limite.` 
-             });
-        }
+        const message = await propertyLimitMessage(userId, req.userRole);
+        if (message) return res.status(403).json({ message });
 
         next();
     } catch (error) {
