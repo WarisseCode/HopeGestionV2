@@ -1715,6 +1715,20 @@ const MIGRATIONS: Migration[] = [
         name: '068_baseline_schema_completion',
         // + 043 rejouée : sur une base neuve, ses tables n'existaient pas encore.
         sql: BASELINE_SCHEMA_SQL + SUBSCRIPTION_FIX_043_SQL,
+    },
+    {
+        name: '069_lots_chambres_sdb_equipements',
+        // Page publique « Biens disponibles » : chambres, salles de bain et équipements
+        // étaient affichés (0, ou déduits du type de bien) sans exister en base.
+        // NULL = non renseigné : les lots existants restent tels quels, rien n'est inventé.
+        // equipements : codes de utils/lotEquipements.ts (liste contrôlée par la route,
+        // pas par une contrainte SQL, pour pouvoir l'étendre sans migration).
+        sql: `
+            ALTER TABLE lots
+                ADD COLUMN IF NOT EXISTS nb_chambres INTEGER,
+                ADD COLUMN IF NOT EXISTS nb_salles_bain INTEGER,
+                ADD COLUMN IF NOT EXISTS equipements TEXT[];
+        `
     }
 ];
 

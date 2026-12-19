@@ -2090,3 +2090,23 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : un accès gratuit pour tous n'a pas de limite de coût ; le plan ajoute donc un budget mensuel global et un plafond de messages par gestionnaire et par jour, réglables sans redéploiement, un interrupteur général, et la mesure dès le premier jour (messages, jetons, coût, durée, refus du vérificateur, avis « utile / pas utile ») qui servira à décider du forfait.
 - **Problèmes rencontrés** : aucun.
 - **Remplace / modifie** : complète T-122
+
+### T-124 : Chambres, salles de bain et équipements des lots sur « Biens disponibles »
+- **Date** : 2026-12-18
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : les gestionnaires peuvent maintenant saisir, pour chaque lot, le nombre de chambres, le nombre de salles de bain et des équipements à cocher : parking, sécurité du bâtiment, eau courante, électricité, meublé, climatisation. La page publique `/biens-disponibles` les affiche sur les cartes et dans la fiche. Les équipements qui étaient déduits du type de bien sont supprimés, ainsi que la ville « Abidjan » et ses coordonnées par défaut : une information non renseignée n'est plus affichée (« N/C » dans la fiche). Trois corrections faites au passage : le nombre de pièces d'un lot était perdu, et remis à 0 à chaque enregistrement depuis le site ; la description automatique affichait « de 0m² » et un « situé » sans lieu ; les titres contenaient des doubles espaces.
+- **Fichiers touchés** :
+  - créés : `backend/utils/lotEquipements.ts`, `frontend/src/utils/lotEquipements.ts`, `backend/tests/routes/lotDetails.test.ts`
+  - modifiés : `backend/scripts/runMigrations.ts` (migration 069), `backend/routes/bienRoutes.ts`, `backend/routes/publicRoutes.ts`, `shared/types/index.ts`, `packages/shared-types/src/index.ts`, `frontend/src/components/biens/LotForm.tsx`, `frontend/src/components/biens/LotDetailModal.tsx`, `frontend/src/pages/public/BiensPublicsPage.tsx`, `frontend/src/pages/public/PublicReservation.tsx`, `frontend/src/components/public/PropertyCarousel.tsx`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - Les nouvelles colonnes `nb_chambres`, `nb_salles_bain` et `equipements TEXT[]` sont NULL par défaut, ce qui distingue « non renseigné » de 0.
+  - La liste des équipements est fermée : le serveur refuse un code inconnu avec une erreur 400. Pour ajouter un équipement, il suffit de modifier les deux fichiers `lotEquipements.ts` ; aucune migration n'est nécessaire.
+  - En mise à jour, ces champs ne sont réécrits que s'ils sont présents dans la requête : l'application mobile, qui ne les envoie pas, ne les efface donc pas.
+  - Le bug du nombre de pièces venait de l'alias SQL `as nbPieces`, que PostgreSQL renvoie en minuscules ; l'alias est désormais entre guillemets.
+  - Le bouton d'itinéraire est masqué quand le bien n'a pas de coordonnées GPS.
+- **Problèmes rencontrés** :
+  - Vérifications : 590 tests Jest réussis (16 nouveaux) ; tsc backend et frontend sans erreur ; lint identique à main sur les fichiers touchés ; build Vite réussi.
+  - Tests Playwright sur une base locale : page publique sur ordinateur et sur mobile, sans débordement horizontal ; formulaire du gestionnaire, dont un enregistrement complet vérifié en base ; fiche du lot.
+  - Les lots existants n'auront aucun équipement ni nombre de chambres tant que les gestionnaires ne les auront pas renseignés.
+- **Remplace / modifie** : aucune entrée (les équipements déduits du type n'avaient pas d'entrée dédiée)

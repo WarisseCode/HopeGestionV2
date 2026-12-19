@@ -7,6 +7,7 @@ import type { Lot } from '../../api/bienApi';
 import type { Location as BailLocation } from '../../api/locationApi';
 import NoPhotoPlaceholder from '../ui/NoPhotoPlaceholder';
 import { getLotStatut } from '../../utils/bienUtils';
+import { lotEquipementLabels } from '../../utils/lotEquipements';
 
 interface Props {
   lot: Lot | null;
@@ -57,6 +58,9 @@ const LotDetailModal: React.FC<Props> = ({ lot, locations, canWrite, onClose, on
           {[
             { label: 'Surface',  value: lot.superficie ? `${lot.superficie} m²`                : '—' },
             { label: 'Pièces',   value: lot.nbPieces || '—' },
+            // ?? et non || : 0 chambre est une vraie valeur ; seul « non renseigné » donne « — ».
+            { label: 'Chambres', value: lot.nbChambres ?? '—' },
+            { label: 'Salles de bain', value: lot.nbSallesBain ?? '—' },
             { label: 'Loyer',    value: lot.loyer    ? `${lot.loyer.toLocaleString()} FCFA`    : '—' },
             { label: 'Charges',  value: lot.charges  ? `${lot.charges.toLocaleString()} FCFA`  : '—' },
             { label: 'Caution',  value: lot.caution  ? `${lot.caution.toLocaleString()} FCFA`  : '—' },
@@ -68,6 +72,20 @@ const LotDetailModal: React.FC<Props> = ({ lot, locations, canWrite, onClose, on
             </div>
           ))}
         </div>
+
+        {/* Équipements cochés par le gestionnaire (rien si aucun) */}
+        {lotEquipementLabels(lot.equipements).length > 0 && (
+          <div className="px-1 mb-5">
+            <p className="text-xs font-bold text-base-content/50 uppercase mb-2">Équipements</p>
+            <div className="flex flex-wrap gap-2">
+              {lotEquipementLabels(lot.equipements).map(label => (
+                <span key={label} className="px-3 py-1 bg-primary/10 text-primary rounded-full text-sm font-medium">
+                  {label}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Current tenant */}
         <div className="px-1 mb-5">

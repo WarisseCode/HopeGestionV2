@@ -102,6 +102,11 @@ export interface Lot {
     bloc?: string | null;
     superficie: number;
     nbPieces: number;
+    /** null = non renseigné. */
+    nbChambres?: number | null;
+    nbSallesBain?: number | null;
+    /** Codes d'équipements (voir frontend/src/utils/lotEquipements.ts). */
+    equipements?: string[];
     loyer: number;
     charges: number;
     statut: string;

@@ -4,8 +4,16 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import pool from '../db/database';
 import { getMaintenanceStatus, emergencyDisableMaintenance } from '../middleware/maintenanceMiddleware';
+import { lotEquipementLabels } from '../utils/lotEquipements';
 
 const router = Router();
+
+// Coordonnée GPS ou null si absente/illisible. 0 est gardé (parseFloat(x) || défaut l'écartait).
+const toCoordinate = (value: unknown): number | null => {
+    if (value === null || value === undefined || value === '') return null;
+    const n = parseFloat(String(value));
+    return Number.isFinite(n) ? n : null;
+};
 
 // GET /api/public/lots - Get all available lots AND buildings for public display
 router.get('/lots', async (req: Request, res: Response) => {
@@ -26,6 +34,9 @@ router.get('/lots', async (req: Request, res: Response) => {
                 l.surface,
                 l.loyer_mensuel,
                 l.nb_pieces,
+                l.nb_chambres,
+                l.nb_salles_bain,
+                l.equipements,
                 l.etage,
                 l.statut,
                 l.photos,
@@ -94,16 +105,10 @@ router.get('/lots', async (req: Request, res: Response) => {
                 ? (item.titre || `${typeLabel} ${location}`) 
                 : (item.description && item.description.length > 10 ? `${typeLabel} ${location}` : `${typeLabel} ${item.surface ? `${item.surface}m²` : ''} ${location}`);
 
-            const amenitiesByType: Record<string, string[]> = {
-                'Villa': ['Parking', 'Jardin', 'Gardien', 'Eau courante', 'Groupe électrogène'],
-                'Appartement': ['Eau courante', 'Électricité', 'Sécurité bâtiment'],
-                'Studio': ['Eau courante', 'Électricité'],
-                'Bureau': ['Climatisation', 'Parking', 'Électricité', 'Internet'],
-                'Entrepôt': ['Électricité', 'Gardien'],
-                'Commerce': ['Eau courante', 'Électricité', 'Accès facile'],
-                'Immeuble': ['Parking', 'Sécurité bâtiment', 'Eau courante', 'Électricité'],
-            };
-            const amenities = amenitiesByType[item.type] || ['Eau courante', 'Électricité'];
+            // Équipements : uniquement ceux cochés par le gestionnaire (lots.equipements).
+            // Ils étaient auparavant déduits du type de bien, donc affichés sans être vrais.
+            // Un immeuble entier n'a pas d'équipements propres : liste vide.
+            const amenities = lotEquipementLabels(item.equipements);
 
             return {
                 id: isBuilding ? `b-${item.id}` : item.id, // Prevent duplicate IDs between lots and buildings in React lists
@@ -111,20 +116,30 @@ router.get('/lots', async (req: Request, res: Response) => {
                 isBuilding,
                 ref_lot: item.ref_lot || `B-${item.id}`,
                 type: typeLabel,
-                titre: titre.trim(),
-                description: item.description || `${typeLabel} ${isBuilding ? "entier" : `de ${item.surface || 0}m²`} situé ${location}`,
+                titre: titre.replace(/\s+/g, ' ').trim(),
+                // Description de secours : uniquement les morceaux renseignés
+                // (évite « de 0m² » et un « situé » sans lieu quand ville/quartier sont vides).
+                description: item.description || [
+                    typeLabel,
+                    isBuilding ? 'entier' : (Number(item.surface) > 0 ? `de ${item.surface}m²` : ''),
+                    location ? `situé ${location}` : '',
+                ].filter(Boolean).join(' '),
                 surface: item.surface || 0,
                 loyer: item.loyer_mensuel || 0,
                 pieces: item.nb_pieces || 0,
-                chambres: 0,
-                sallesBain: 0,
+                // null = non renseigné (le frontend n'affiche alors rien, ou « N/C »).
+                // Avant : toujours 0, affiché « 0 Chambres » / « 0 SDB » dans la fiche.
+                chambres: item.nb_chambres ?? null,
+                sallesBain: item.nb_salles_bain ?? null,
                 etage: item.etage,
-                ville: item.ville || 'Abidjan',
+                // Pas de ville ni de coordonnées par défaut : l'ancien repli « Abidjan »
+                // (et ses coordonnées GPS) plaçait un bien béninois en Côte d'Ivoire.
+                ville: item.ville || '',
                 quartier: item.quartier || '',
                 adresse: item.immeuble_adresse || '',
                 immeuble: item.immeuble_nom,
-                latitude: parseFloat(item.latitude) || 5.345,
-                longitude: parseFloat(item.longitude) || -4.024,
+                latitude: toCoordinate(item.latitude),
+                longitude: toCoordinate(item.longitude),
                 image: imageUrl,
                 photos,
                 disponible: true,
@@ -192,12 +207,13 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
                 description: building.nom || building.description || 'Immeuble complet',
                 surface: 0,
                 loyer: 0,
-                ville: building.ville || 'Abidjan',
+                // Ville/coordonnées vides si non renseignées (plus de repli sur Abidjan).
+                ville: building.ville || '',
                 quartier: building.quartier || '',
                 adresse: building.adresse || '',
                 immeuble: building.nom,
-                latitude: parseFloat(building.latitude) || 5.345,
-                longitude: parseFloat(building.longitude) || -4.024,
+                latitude: toCoordinate(building.latitude),
+                longitude: toCoordinate(building.longitude),
                 image: imageUrl,
                 statut: building.statut,
                 proprietaire: building.proprietaire_nom
@@ -214,6 +230,9 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
                 l.surface,
                 l.loyer_mensuel,
                 l.nb_pieces,
+                l.nb_chambres,
+                l.nb_salles_bain,
+                l.equipements,
                 l.etage,
                 l.statut,
                 l.photos,
@@ -248,12 +267,16 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
             description: lot.description || `${lot.type} de ${lot.surface}m²`,
             surface: lot.surface || 0,
             loyer: lot.loyer_mensuel || 0,
-            ville: lot.ville || 'Abidjan',
+            pieces: lot.nb_pieces || 0,
+            chambres: lot.nb_chambres ?? null,
+            sallesBain: lot.nb_salles_bain ?? null,
+            amenities: lotEquipementLabels(lot.equipements),
+            ville: lot.ville || '',
             quartier: lot.quartier || '',
             adresse: lot.immeuble_adresse || '',
             immeuble: lot.immeuble_nom,
-            latitude: parseFloat(lot.latitude) || 5.345,
-            longitude: parseFloat(lot.longitude) || -4.024,
+            latitude: toCoordinate(lot.latitude),
+            longitude: toCoordinate(lot.longitude),
             image: imageUrl,
             statut: lot.statut,
             proprietaire: lot.proprietaire_nom

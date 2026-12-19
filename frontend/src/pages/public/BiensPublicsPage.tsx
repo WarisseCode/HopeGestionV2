@@ -1,5 +1,5 @@
 // frontend/src/pages/public/BiensPublicsPage.tsx
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   MapPin, 
@@ -16,7 +16,8 @@ import {
   Navigation,
   Locate,
   Loader2,
-  CalendarCheck
+  CalendarCheck,
+  BedDouble, Bath,
 } from 'lucide-react';
 import { useSearchParams, Link } from 'react-router-dom';
 import PublicLayout from '../../layout/PublicLayout';
@@ -40,17 +41,26 @@ interface PublicProperty {
   surface: number;
   loyer: number;
   pieces: number;
-  chambres: number;
-  sallesBain: number;
+  // null = non renseigné par le gestionnaire (avant : toujours 0, affiché « 0 Chambres »).
+  chambres: number | null;
+  sallesBain: number | null;
   ville: string;
   quartier: string;
-  latitude: number;
-  longitude: number;
+  // null = coordonnées inconnues (avant : coordonnées d'Abidjan par défaut).
+  latitude: number | null;
+  longitude: number | null;
   image: string | null; // null = aucune photo (API publique)
   photos: string[];
   amenities: string[];
   disponible: boolean;
 }
+
+// « Quartier, Ville » sans virgule orpheline quand l'un des deux manque.
+const formatLocation = (p: Pick<PublicProperty, 'quartier' | 'ville'>): string =>
+  [p.quartier, p.ville].filter(Boolean).join(', ') || 'Localisation non précisée';
+
+const hasCoords = (p: Pick<PublicProperty, 'latitude' | 'longitude'>): p is { latitude: number; longitude: number } =>
+  typeof p.latitude === 'number' && typeof p.longitude === 'number';
 
 const BiensPublicsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -107,6 +117,13 @@ const BiensPublicsPage: React.FC = () => {
     getDirectionsUrl
   } = useGeolocation();
 
+  // Distance (km) au bien, ou null s'il n'a pas de coordonnées ou si la position est inconnue.
+  const distanceTo = useCallback(
+    (p: Pick<PublicProperty, 'latitude' | 'longitude'>) =>
+      hasCoords(p) ? calculateDistance(p.latitude, p.longitude) : null,
+    [calculateDistance]
+  );
+
   // Fetch properties from API
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [loadingProperties, setLoadingProperties] = useState(true);
@@ -127,7 +144,7 @@ const BiensPublicsPage: React.FC = () => {
 
   // Derive types and cities from fetched data
   const types = useMemo(() => [...new Set(properties.map(p => p.type))], [properties]);
-  const cities = useMemo(() => [...new Set(properties.map(p => p.ville))], [properties]);
+  const cities = useMemo(() => [...new Set(properties.map(p => p.ville).filter(Boolean))], [properties]);
 
   // Handle property URL parameter - scroll to and highlight property from carousel
   useEffect(() => {
@@ -183,7 +200,7 @@ const BiensPublicsPage: React.FC = () => {
       
       // Distance filter (only if geolocation is active and distance filter is set)
       if (maxDistance > 0 && permissionGranted && latitude && longitude) {
-        const distance = calculateDistance(p.latitude, p.longitude);
+        const distance = distanceTo(p);
         if (distance === null || distance > maxDistance) return false;
       }
       
@@ -197,14 +214,14 @@ const BiensPublicsPage: React.FC = () => {
       return [...filtered].sort((a, b) => b.loyer - a.loyer);
     } else if (sortBy === 'distance' && permissionGranted) {
       return [...filtered].sort((a, b) => {
-        const distA = calculateDistance(a.latitude, a.longitude) || Infinity;
-        const distB = calculateDistance(b.latitude, b.longitude) || Infinity;
+        const distA = distanceTo(a) ?? Infinity;
+        const distB = distanceTo(b) ?? Infinity;
         return distA - distB;
       });
     }
 
     return filtered;
-  }, [properties, selectedType, selectedCity, priceRange, searchQuery, sortBy, maxDistance, permissionGranted, latitude, longitude, calculateDistance]);
+  }, [properties, selectedType, selectedCity, priceRange, searchQuery, sortBy, maxDistance, permissionGranted, latitude, longitude, distanceTo]);
 
   const formatPrice = (price: number) => {
     return new Intl.NumberFormat('fr-FR').format(price);
@@ -480,10 +497,10 @@ const BiensPublicsPage: React.FC = () => {
                   {/* Actions & Distance Badge */}
                   <div className="absolute top-3 right-3 flex gap-2">
                     {/* Distance Badge */}
-                    {permissionGranted && calculateDistance(property.latitude, property.longitude) !== null && (
+                    {permissionGranted && distanceTo(property) !== null && (
                       <span className="px-3 py-1 rounded-full text-xs font-bold bg-primary text-primary-content shadow-lg flex items-center gap-1">
                         <Navigation size={12} />
-                        {calculateDistance(property.latitude, property.longitude)?.toFixed(1)} km
+                        {distanceTo(property)?.toFixed(1)} km
                       </span>
                     )}
                     <button
@@ -528,7 +545,7 @@ const BiensPublicsPage: React.FC = () => {
                   
                   <div className="flex items-center gap-1 text-base-content/60 text-sm mb-3">
                     <MapPin size={14} className="text-primary" />
-                    <span>{property.quartier}, {property.ville}</span>
+                    <span>{formatLocation(property)}</span>
                   </div>
                   
                   <p className="text-sm text-base-content/70 mb-4 line-clamp-2">
@@ -536,7 +553,7 @@ const BiensPublicsPage: React.FC = () => {
                   </p>
                   
                   {/* Specs */}
-                  <div className="flex items-center gap-4 text-sm text-base-content/70 mb-4">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-base-content/70 mb-4">
                     {property.surface > 0 && (
                       <div className="flex items-center gap-1">
                         <Maximize2 size={14} />
@@ -549,15 +566,22 @@ const BiensPublicsPage: React.FC = () => {
                         <span>{property.pieces} pièce{property.pieces > 1 ? 's' : ''}</span>
                       </div>
                     )}
-                    {property.chambres > 0 && (
+                    {(property.chambres ?? 0) > 0 && (
                       <div className="flex items-center gap-1">
-                        <Home size={14} />
+                        <BedDouble size={14} aria-hidden="true" />
                         <span>{property.chambres} ch.</span>
+                      </div>
+                    )}
+                    {(property.sallesBain ?? 0) > 0 && (
+                      <div className="flex items-center gap-1">
+                        <Bath size={14} aria-hidden="true" />
+                        <span>{property.sallesBain} sdb</span>
                       </div>
                     )}
                   </div>
 
-                  {/* Amenities */}
+                  {/* Amenities : seulement ceux cochés par le gestionnaire */}
+                  {property.amenities.length > 0 && (
                   <div className="flex flex-wrap gap-1 mb-4">
                     {property.amenities.slice(0, 4).map((amenity, idx) => (
                       <span 
@@ -568,6 +592,7 @@ const BiensPublicsPage: React.FC = () => {
                       </span>
                     ))}
                   </div>
+                  )}
 
                   {/* CTA */}
                   <div className="flex gap-2">
@@ -698,7 +723,7 @@ const BiensPublicsPage: React.FC = () => {
                   <h2 className="text-2xl font-bold">{selectedProperty.titre}</h2>
                   <div className="flex items-center gap-1 text-white/80 mt-1">
                     <MapPin size={14} />
-                    <span>{selectedProperty.quartier}, {selectedProperty.ville}</span>
+                    <span>{formatLocation(selectedProperty)}</span>
                   </div>
                 </div>
               </div>
@@ -730,7 +755,7 @@ const BiensPublicsPage: React.FC = () => {
                 </div>
 
                 {/* Specs Grid */}
-                <div className="grid grid-cols-4 gap-4 mb-6">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-6">
                   <div className="text-center p-4 bg-base-200 rounded-xl">
                     <Maximize2 size={24} className="mx-auto mb-2 text-primary" />
                     <div className="font-bold">{selectedProperty.surface > 0 ? `${selectedProperty.surface} m²` : 'N/C'}</div>
@@ -738,17 +763,17 @@ const BiensPublicsPage: React.FC = () => {
                   </div>
                   <div className="text-center p-4 bg-base-200 rounded-xl">
                     <Home size={24} className="mx-auto mb-2 text-primary" />
-                    <div className="font-bold">{selectedProperty.pieces}</div>
+                    <div className="font-bold">{selectedProperty.pieces || 'N/C'}</div>
                     <div className="text-xs text-base-content/60">Pièces</div>
                   </div>
                   <div className="text-center p-4 bg-base-200 rounded-xl">
                     <span className="text-2xl">🛏️</span>
-                    <div className="font-bold">{selectedProperty.chambres}</div>
+                    <div className="font-bold">{selectedProperty.chambres ?? 'N/C'}</div>
                     <div className="text-xs text-base-content/60">Chambres</div>
                   </div>
                   <div className="text-center p-4 bg-base-200 rounded-xl">
                     <span className="text-2xl">🚿</span>
-                    <div className="font-bold">{selectedProperty.sallesBain}</div>
+                    <div className="font-bold">{selectedProperty.sallesBain ?? 'N/C'}</div>
                     <div className="text-xs text-base-content/60">SDB</div>
                   </div>
                 </div>
@@ -759,7 +784,8 @@ const BiensPublicsPage: React.FC = () => {
                   <p className="text-base-content/70">{selectedProperty.description}</p>
                 </div>
 
-                {/* Amenities */}
+                {/* Amenities : seulement ceux cochés par le gestionnaire */}
+                {selectedProperty.amenities.length > 0 && (
                 <div className="mb-6">
                   <h3 className="font-bold text-lg mb-2">Équipements</h3>
                   <div className="flex flex-wrap gap-2">
@@ -773,23 +799,24 @@ const BiensPublicsPage: React.FC = () => {
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Contact & Directions */}
                 <div className="flex flex-col gap-3">
-                  {/* Directions Button - Always visible */}
-                  {selectedProperty && (
+                  {/* Itinéraire : seulement si le bien a des coordonnées GPS */}
+                  {selectedProperty && hasCoords(selectedProperty) && (
                     permissionGranted ? (
                       <a
-                        href={getDirectionsUrl(selectedProperty.latitude, selectedProperty.longitude)}
+                        href={getDirectionsUrl(selectedProperty.latitude as number, selectedProperty.longitude as number)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn btn-secondary-fade rounded-xl py-3 gap-2"
                       >
                         <Navigation size={18} />
                         Voir l'itinéraire
-                        {calculateDistance(selectedProperty.latitude, selectedProperty.longitude) !== null && (
+                        {distanceTo(selectedProperty) !== null && (
                           <span className="badge badge-ghost ml-2">
-                            {calculateDistance(selectedProperty.latitude, selectedProperty.longitude)?.toFixed(1)} km
+                            {distanceTo(selectedProperty)?.toFixed(1)} km
                           </span>
                         )}
                       </a>

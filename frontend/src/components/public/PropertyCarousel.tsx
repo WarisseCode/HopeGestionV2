@@ -82,7 +82,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({ property, onViewDetails }) 
         
         <div className="flex items-center gap-1 text-base-content/60 text-sm mb-3">
           <MapPin size={14} className="text-primary" />
-          <span>{property.quartier}, {property.ville}</span>
+          <span>{[property.quartier, property.ville].filter(Boolean).join(', ') || 'Localisation non précisée'}</span>
         </div>
         
         <div className="flex items-center gap-4 text-sm text-base-content/70">

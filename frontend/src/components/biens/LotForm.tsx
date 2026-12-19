@@ -12,6 +12,7 @@ import Input from '../ui/Input';
 import Select from '../ui/Select';
 import ImageUpload from '../ui/ImageUpload';
 import type { Lot, Immeuble } from '../../api/bienApi';
+import { LOT_EQUIPEMENTS } from '../../utils/lotEquipements';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -37,7 +38,7 @@ const STEPS = [
   {
     id: 1,
     title: 'Caractéristiques',
-    subtitle: 'Superficie, pièces et description',
+    subtitle: 'Superficie, pièces, équipements',
     icon: Layers,
     required: false,
   },
@@ -86,6 +87,14 @@ const STATUTS = [
   { value: 'vendu',       label: 'Vendu' },
   { value: 'hors_service', label: 'Hors service — Indisponible' },
 ];
+
+// Champ numérique facultatif : vide → null (« non renseigné »), sinon entier ≥ 0.
+// 0 est une vraie valeur (studio sans chambre séparée), à ne pas confondre avec « vide ».
+const toOptionalCount = (raw: string): number | null => {
+  if (raw.trim() === '') return null;
+  const n = parseInt(raw, 10);
+  return Number.isNaN(n) || n < 0 ? null : n;
+};
 
 // ─── Validation ────────────────────────────────────────────────────────────────
 
@@ -448,6 +457,61 @@ const LotForm: React.FC<LotFormProps> = ({
                       helperText="Chambres + salon"
                     />
                   </div>
+
+                  {/* Chambres + salles de bain : facultatifs, affichés sur « Biens disponibles ».
+                      Vide = non renseigné (rien n'est affiché au public). */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <Input
+                      label="Chambres"
+                      type="number"
+                      min={0}
+                      max={50}
+                      placeholder="Ex : 2"
+                      value={formData.nbChambres ?? ''}
+                      onChange={e => handleChange('nbChambres', toOptionalCount(e.target.value))}
+                    />
+                    <Input
+                      label="Salles de bain"
+                      type="number"
+                      min={0}
+                      max={50}
+                      placeholder="Ex : 1"
+                      value={formData.nbSallesBain ?? ''}
+                      onChange={e => handleChange('nbSallesBain', toOptionalCount(e.target.value))}
+                    />
+                  </div>
+
+                  {/* Équipements : seuls ceux cochés sont affichés sur la page publique */}
+                  <fieldset>
+                    <legend className="block text-sm font-semibold text-base-content/80 mb-1.5">
+                      Équipements
+                    </legend>
+                    <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:grid-cols-3 gap-2">
+                      {LOT_EQUIPEMENTS.map(eq => {
+                        const checked = (formData.equipements ?? []).includes(eq.code);
+                        return (
+                          <label
+                            key={eq.code}
+                            className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm cursor-pointer transition-colors
+                              ${checked ? 'border-primary bg-primary/10 text-base-content' : 'border-base-300 text-base-content/80 hover:border-primary/50'}`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="checkbox checkbox-primary checkbox-sm"
+                              checked={checked}
+                              onChange={() => {
+                                const current = formData.equipements ?? [];
+                                handleChange('equipements', checked
+                                  ? current.filter(c => c !== eq.code)
+                                  : [...current, eq.code]);
+                              }}
+                            />
+                            <span>{eq.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
 
                   {/* Description */}
                   <div>
