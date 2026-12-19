@@ -229,6 +229,7 @@ describe('GET /api/public/lots — données réelles uniquement', () => {
     it('détail d\'un immeuble entier : plus de ville ni de coordonnées par défaut', async () => {
         client.query
             .mockResolvedValueOnce({ rows: [] }) // set_config
+            .mockResolvedValueOnce({ rows: [] }) // pas de lot technique : immeuble « par lots » (ancien lien b-)
             .mockResolvedValueOnce({ rows: [{ id: 4, nom: 'Immeuble X', ville: null, latitude: null, longitude: null }] });
         const res = await request(app).get('/api/public/lots/b-4');
         expect(res.status).toBe(200);

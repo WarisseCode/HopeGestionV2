@@ -18,6 +18,7 @@ import {
   Loader2,
   CalendarCheck,
   BedDouble, Bath,
+  PlayCircle,
 } from 'lucide-react';
 import { useSearchParams, Link } from 'react-router-dom';
 import PublicLayout from '../../layout/PublicLayout';
@@ -34,6 +35,10 @@ interface PublicProperty {
   id: string | number;
   originalId?: number;
   isBuilding?: boolean;
+  // Immeuble loué en entier : id du bâtiment (l'`id` est celui de son lot technique)
+  buildingId?: number;
+  // URL de la vidéo choisie par le gestionnaire (immeuble entier uniquement)
+  video?: string | null;
   ref_lot: string;
   type: string;
   titre: string;
@@ -526,7 +531,7 @@ const BiensPublicsPage: React.FC = () => {
                     <div className="bg-base-100/95 backdrop-blur px-4 py-2 rounded-xl">
                       {property.loyer > 0 ? (
                         <>
-                          {property.isBuilding && <span className="text-xs text-base-content/60 block leading-none mb-0.5">À partir de</span>}
+                          {property.isBuilding && <span className="text-xs text-base-content/60 block leading-none mb-0.5">Immeuble entier</span>}
                           <span className="text-xl font-extrabold text-primary">{formatPrice(property.loyer)}</span>
                           <span className="text-xs text-base-content/70 ml-1">FCFA/mois</span>
                         </>
@@ -734,7 +739,7 @@ const BiensPublicsPage: React.FC = () => {
                   <div>
                     {selectedProperty.loyer > 0 ? (
                       <>
-                        {selectedProperty.isBuilding && <span className="text-xs text-base-content/60 block">À partir de</span>}
+                        {selectedProperty.isBuilding && <span className="text-xs text-base-content/60 block">Immeuble entier</span>}
                         <span className="text-3xl font-extrabold text-primary">
                           {formatPrice(selectedProperty.loyer)}
                         </span>
@@ -803,6 +808,19 @@ const BiensPublicsPage: React.FC = () => {
 
                 {/* Contact & Directions */}
                 <div className="flex flex-col gap-3">
+                  {/* Vidéo choisie par le gestionnaire : simple lien externe,
+                      pas d'iframe (la CSP frame-src bloquerait la plupart des hébergeurs) */}
+                  {selectedProperty.video && (
+                    <a
+                      href={selectedProperty.video}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-outline rounded-xl py-3 gap-2"
+                    >
+                      <PlayCircle size={18} />
+                      Voir la vidéo
+                    </a>
+                  )}
                   {/* Itinéraire : seulement si le bien a des coordonnées GPS */}
                   {selectedProperty && hasCoords(selectedProperty) && (
                     permissionGranted ? (

@@ -21,7 +21,7 @@ import ImmeubleDetailModal from '../components/biens/ImmeubleDetailModal';
 import LotDetailModal from '../components/biens/LotDetailModal';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
-import { saveLot } from '../api/bienApi';
+import { saveLot, getLots } from '../api/bienApi';
 import type { Immeuble, Lot } from '../api/bienApi';
 import { useBiens, lotInGroup } from '../hooks/useBiens';
 import type { StatusGroup, SortKey } from '../hooks/useBiens';
@@ -106,6 +106,8 @@ const BuildingPanel = forwardRef<HTMLElement, BuildingPanelProps>(
     const total = immeuble.nbLots || lots.length || 0;
     const photo = immeuble.photo || immeuble.photos?.[0];
     const photoCount = immeuble.photos?.length ?? (photo ? 1 : 0);
+    // Immeuble loué en entier : pas d'ajout de lot, sa « fiche de location » est son lot technique.
+    const entier = immeuble.modeLocation === 'entier';
 
     return (
       <aside
@@ -119,6 +121,14 @@ const BuildingPanel = forwardRef<HTMLElement, BuildingPanelProps>(
             <p className="text-sm text-base-content/70 break-words">
               {[immeuble.ville, t('properties.ownerLabel', { name: immeuble.proprietaire || t('properties.notAssigned') })].filter(Boolean).join(' · ')}
             </p>
+            {entier && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-primary/10 text-primary">{t('properties.modeEntier')}</span>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${immeuble.publie ? FREE_PILL : 'bg-base-200 text-base-content/70'}`}>
+                  {immeuble.publie ? t('properties.publishedPublic') : t('properties.notPublished')}
+                </span>
+              </div>
+            )}
           </div>
           <button type="button" onClick={onClose} aria-label={t('properties.closeDetail')} className={`${OUTLINE_BTN} w-10 h-10 shrink-0`}>
             <X size={16} aria-hidden="true" />
@@ -148,8 +158,8 @@ const BuildingPanel = forwardRef<HTMLElement, BuildingPanelProps>(
         </dl>
 
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-[15px] font-bold text-base-content">{t('properties.buildingLots')}</h3>
-          {canWrite && (
+          <h3 className="text-[15px] font-bold text-base-content">{entier ? t('properties.wholeRental') : t('properties.buildingLots')}</h3>
+          {canWrite && !entier && (
             <button type="button" onClick={onAddLot} className={`${OUTLINE_BTN} h-9 px-3 text-[13px]`}>
               <Plus size={14} aria-hidden="true" /> {t('properties.addLotHere')}
             </button>
@@ -247,6 +257,17 @@ const Biens: React.FC = () => {
           }}
           onSaveAndAddLots={async (data) => {
             const saved = await b.handleSaveImmeuble(data);
+            // Immeuble loué en entier : on ouvre directement sa fiche de location (le lot
+            // technique créé par l'API) pour renseigner loyer, charges, surface, équipements.
+            if (saved?.lotUniqueId) {
+              const lotUnique = (await getLots()).find(l => l.id === saved.lotUniqueId);
+              if (lotUnique) {
+                b.setActiveTab('lots');
+                b.setEditingLot(lotUnique);
+                b.setFormView('lot');
+                return;
+              }
+            }
             if (saved?.id) {
               b.setActiveTab('lots');
               b.setEditingLot({ reference: '', type: 'Appartement', building_id: saved.id, etage: '', superficie: 0, nbPieces: 1, loyer: 0, charges: 0, description: '' });
@@ -276,7 +297,11 @@ const Biens: React.FC = () => {
         {b.success && <Alert variant="success" onClose={() => b.setSuccess(null)}>{b.success}</Alert>}
         <LotForm
           lot={b.editingLot}
-          immeubles={b.immeubles}
+          // Un lot ordinaire ne peut pas aller dans un immeuble loué en entier, et le lot
+          // technique d'un immeuble entier reste dans son immeuble (règles vérifiées par l'API).
+          immeubles={b.editingLot.estImmeubleEntier
+            ? b.immeubles.filter(i => i.id === b.editingLot.building_id)
+            : b.immeubles.filter(i => i.modeLocation !== 'entier' || i.id === b.editingLot.building_id)}
           onSave={async (data) => {
             await saveLot(data);
             await b.fetchData();

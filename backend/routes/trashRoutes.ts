@@ -174,8 +174,44 @@ router.post('/:module/:id/restore', tenantGuard, validate(itemRules), async (req
     if (!m) return res.status(404).json({ message: 'Module inconnu' });
     try {
         const ctx = buildContext(req);
-        const done = await TrashService.restore(dbClient, m, parseInt(req.params.id as string), ctx);
+        const itemId = parseInt(req.params.id as string);
+
+        // Lot technique d'un immeuble loué en entier (migration 070) : il n'a de sens que
+        // si son immeuble est toujours « entier », actif, et sans autre lot technique.
+        if (m.module === 'lots') {
+            const r = await dbClient.query(
+                `SELECT l.est_immeuble_entier, b.mode_location, b.deleted_at AS building_deleted,
+                        EXISTS (SELECT 1 FROM lots o WHERE o.building_id = l.building_id AND o.id <> l.id
+                                  AND o.est_immeuble_entier AND o.deleted_at IS NULL) AS autre_unique
+                   FROM lots l JOIN buildings b ON b.id = l.building_id
+                  WHERE l.id = $1`,
+                [itemId]
+            );
+            const row = r.rows[0];
+            if (row?.est_immeuble_entier && (row.mode_location !== 'entier' || row.building_deleted || row.autre_unique)) {
+                return res.status(409).json({
+                    message: "Ce lot représente un immeuble loué en entier : restaurez l'immeuble lui-même (il doit être loué en entier).",
+                });
+            }
+        }
+
+        const done = await TrashService.restore(dbClient, m, itemId, ctx);
         if (!done) return res.status(404).json({ message: 'Élément introuvable, déjà restauré, ou accès refusé' });
+
+        // Immeuble entier restauré : son lot technique revient avec lui (le plus récent).
+        if (m.module === 'biens') {
+            await dbClient.query(
+                `UPDATE lots SET deleted_at = NULL, deleted_by = NULL
+                  WHERE id = (
+                    SELECT l.id FROM lots l JOIN buildings b ON b.id = l.building_id
+                     WHERE l.building_id = $1 AND l.est_immeuble_entier AND l.deleted_at IS NOT NULL
+                       AND b.mode_location = 'entier'
+                       AND NOT EXISTS (SELECT 1 FROM lots o WHERE o.building_id = $1
+                                         AND o.est_immeuble_entier AND o.deleted_at IS NULL)
+                     ORDER BY l.deleted_at DESC LIMIT 1)`,
+                [itemId]
+            );
+        }
         AuditService.log({
             userId: String(req.userId), userName: (req as any).userName,
             action: 'restore', module: 'corbeille',

@@ -61,7 +61,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({ property, onViewDetails }) 
           <div className="bg-base-100/95 backdrop-blur-sm px-4 py-2 rounded-xl shadow-lg">
             {property.loyer > 0 ? (
               <>
-                {property.isBuilding && <span className="text-xs text-base-content/60 block leading-none mb-0.5">À partir de</span>}
+                {property.isBuilding && <span className="text-xs text-base-content/60 block leading-none mb-0.5">Immeuble entier</span>}
                 <span className="text-lg font-extrabold text-primary">
                   {formatPrice(property.loyer)}
                 </span>
