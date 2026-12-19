@@ -142,11 +142,10 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
     init();
   }, []);
 
-  useEffect(() => {
-    if (user) {
-      fetchStats();
-    }
-  }, [user]);
+  // Les statistiques ne sont plus chargées d'office à chaque ouverture (T-128) : seuls les accueils
+  // propriétaire et locataire les affichent, et ils les demandent eux-mêmes (refreshStats).
+  // Avant, chaque page (Biens, Locataires…) déclenchait /dashboard/stats pour rien, et l'accueil
+  // gestionnaire rechargeait ses KPI une seconde fois à l'arrivée de ces statistiques.
 
   return (
     <UserContext.Provider value={{ user, stats, loading, error, refreshUser, refreshStats }}>

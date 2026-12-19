@@ -10,7 +10,7 @@ import {
     FolderOpen, BarChart3, Bell, Settings, LogOut,
     Eye, ChevronRight, Menu, X, UserCog, Receipt
 } from 'lucide-react';
-import { getProfile } from '../api/authApi';
+import { useUser } from '../contexts/UserContext';
 import { getAlerts } from '../api/alertApi';
 import { useMobile } from '../hooks/useMobile';
 import { useTranslation } from 'react-i18next';
@@ -47,7 +47,9 @@ const ProprietaireLayout: React.FC<ProprietaireLayoutProps> = ({ children, onLog
     const isMobile = useMobile();
     const { t } = useTranslation();
     const [sidebarOpen, setSidebarOpen] = useState(!isMobile);
-    const [userProfile, setUserProfile] = useState<any>(null);
+    // Profil déjà chargé par UserProvider : pas de second appel /auth/profile (T-128).
+    // Sans profil, UserSpecificLayout renvoie déjà vers l'accueil avant d'afficher cette mise en page.
+    const { user: userProfile } = useUser() as { user: any };
     const [alertsCount, setAlertsCount] = useState(0);
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [gestionnaireName, setGestionnaireName] = useState<string>('');
@@ -55,7 +57,6 @@ const ProprietaireLayout: React.FC<ProprietaireLayoutProps> = ({ children, onLog
     useEffect(() => { setSidebarOpen(!isMobile); }, [isMobile]);
 
     useEffect(() => {
-        getProfile().then(p => setUserProfile(p.user)).catch(() => navigate('/login'));
         getAlerts().then(({ alerts }) => setAlertsCount(alerts.length)).catch(() => {});
     }, []);
 

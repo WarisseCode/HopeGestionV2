@@ -32,7 +32,14 @@ import { apiCall } from '../utils/apiUtils';
 import { API_URL } from '../config';
 
 const LocataireDashboard: React.FC = () => {
-  const { user, stats, loading } = useUser();
+  const { user, stats, loading, refreshStats } = useUser();
+  // Statistiques demandées à l'ouverture de l'accueil (plus chargées d'office par UserProvider, T-128).
+  // Dépendance sur l'identifiant seul : refreshStats change à chaque rendu du fournisseur et
+  // relancerait l'appel en boucle. Les statistiques précédentes restent affichées pendant l'appel.
+  React.useEffect(() => {
+    if (user) refreshStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
   const navigate = useNavigate();
   const location = useLocation();
   const [activities, setActivities] = React.useState<Activity[]>([]);

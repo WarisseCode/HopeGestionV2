@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
-import { getProfile } from '../api/authApi';
+import { useUser } from '../contexts/UserContext';
 import { getAlerts } from '../api/alertApi';
 import Sidebar from '../components/layout/Sidebar';
 import Header from '../components/layout/Header';
@@ -19,7 +19,10 @@ interface DashboardLayoutProps {
 const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout }) => {
   const isMobile = useMobile();
   const [isSidebarOpen, setIsSidebarOpen] = useState(!isMobile);
-  const [userProfile, setUserProfile] = useState<any>(null);
+  // Profil déjà chargé par UserProvider (UserSpecificLayout attend sa réponse avant d'afficher
+  // cette mise en page) : plus de second appel /auth/profile à chaque ouverture (T-128).
+  // Effet secondaire bienvenu : une modification du profil (refreshUser) se reflète aussi ici.
+  const { user: userProfile } = useUser() as { user: any };
   const [alertsCount, setAlertsCount] = useState(0);
   // Hauteur de la BottomNav mobile (fixe) : réservée sous la zone de contenu pour qu'elle
   // ne recouvre jamais le bas du contenu scrollable (boutons d'action des formulaires).
@@ -33,17 +36,6 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
   }, [isMobile]);
 
   useEffect(() => {
-    const fetchUserProfile = async () => {
-      try {
-        const profile = await getProfile();
-        setUserProfile(profile.user);
-      } catch (error) {
-        console.error('Erreur lors de la récupération du profil:', error);
-      }
-    };
-
-    fetchUserProfile();
-
     // Fetch alerts count
     const fetchAlertsCount = async () => {
         try {

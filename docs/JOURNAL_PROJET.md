@@ -2206,3 +2206,61 @@ Mis à jour automatiquement après chaque tâche.
     - ESLint : pas plus d'erreurs que sur main.
     - Parcours Playwright sur une base locale, sur ordinateur et sur mobile : vidage du champ des étages, erreur sur des lettres, champs obligatoires, ajout de détails, enregistrement, pré-remplissage en modification, fenêtre publique ; aucun débordement horizontal.
 - **Remplace / modifie** : T-125 (formulaire d'immeuble entier et page publique)
+
+### T-128 : Audit du temps de chargement (Biens, Propriétaires, Locataires) et suppression des attentes en série
+- **Date** : 2026-12-19
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : L'utilisateur trouve l'ouverture de Biens, Propriétaires et Locataires très lente en production. L'audit a été mené sur la version de production compilée, servie comme par nginx (compression, cache des fichiers), avec un réseau lent simulé (250 ms de latence, 2 Mbit/s).
+  - **Constat.** Le serveur répond en quelques millisecondes (T-099, T-100). La lenteur vient d'une chaîne d'attentes au démarrage : la page ne demande ses données qu'après 5 étapes successives, chacune coûtant au moins un aller-retour réseau :
+    1. statut de maintenance (écran vide en attendant) ;
+    2. statut des CGU (écran vide en attendant) ;
+    3. profil ;
+    4. code de la mise en page ;
+    5. code de la page.
+  - **Appels inutiles.** S'y ajoutaient :
+    - un 2e appel `/auth/profile` dans chaque mise en page ;
+    - `/dashboard/stats` sur toutes les pages, alors que seuls les accueils propriétaire et locataire l'affichent ;
+    - un rechargement des KPI de l'accueil gestionnaire à l'arrivée de ces statistiques ;
+    - un appel de maintenance à chaque changement de page.
+  - **Corrections**, toutes côté interface :
+    - maintenance et CGU ne bloquent plus l'affichage. Les CGU restent bloquantes pour un compte qui ne les a pas acceptées sur ce navigateur ;
+    - le code de la mise en page et de la page est téléchargé dès le démarrage ;
+    - les appels en double sont supprimés.
+- **Fichiers touchés** :
+  - `frontend/src/components/MaintenanceWrapper.tsx` : rendu immédiat ; vérification au montage et toutes les 30 s seulement, plus à chaque navigation ; redirection vers `/maintenance` dès qu'une maintenance connue est active.
+  - `frontend/src/components/CguGate.tsx` : mémoire « CGU acceptées » par identifiant d'utilisateur (`localStorage` `cgu-ok`), avec vérification serveur toujours faite en arrière-plan.
+  - `frontend/src/utils/routePrefetch.ts` (nouveau), `frontend/src/main.tsx` : téléchargement anticipé de la mise en page (selon le rôle du jeton) et de la page demandée.
+  - `frontend/src/layout/DashboardLayout.tsx`, `ProprietaireLayout.tsx`, `LocataireLayout.tsx` : profil lu dans `UserContext`, sans nouvel appel.
+  - `frontend/src/contexts/UserContext.tsx` : plus de chargement d'office des statistiques.
+  - `frontend/src/pages/ProprietaireDashboard.tsx`, `LocataireDashboard.tsx` : demandent leurs statistiques à l'ouverture.
+  - `frontend/src/pages/GestionnaireDashboard.tsx` : KPI chargés une seule fois.
+- **Décisions & justifications** :
+  - **CGU.** La mémoire ne sert qu'à l'affichage : elle ne contient qu'un identifiant, aucune donnée personnelle. L'appel `/cgu/status` part toujours. Si le serveur répond « non acceptées » (nouvelle version, autre appareil), la fenêtre de consentement remplace la page et la mémoire est effacée. Un autre compte sur le même navigateur n'en profite pas, car l'identifiant ne correspond pas.
+  - **Maintenance.** Elle est rare et déjà « fail-open » (une erreur réseau laisse passer). Le prix accepté : en cas de maintenance active, la page peut s'afficher un instant avant la redirection.
+  - **Téléchargement anticipé.** Ce sont les mêmes `import()` que les routes : le navigateur ne charge chaque fichier qu'une fois. Les erreurs sont ignorées à cet endroit, et `lazyWithReload` garde sa gestion habituelle des fichiers périmés après un déploiement.
+  - **Statistiques.** L'appel dans les accueils dépend de l'identifiant de l'utilisateur, pas de `refreshStats`. Cette fonction est recréée à chaque rendu du fournisseur et relancerait l'appel en boucle.
+  - **Côté serveur.** Rien n'a été modifié : il n'est pas en cause.
+- **Problèmes rencontrés** :
+  - **Pourquoi « la correction n'était pas appliquée ».** La mémoire de page de T-098 (retour instantané sur une page déjà visitée) n'était pas en ligne : le frontend n'était plus reconstruit au déploiement depuis le 2026-09-21. Corrigé par T-126 (PR 74) ; elle est en production depuis.
+  - **Mesures avant / après** (même machine, même réseau simulé, médiane de 3, délai jusqu'à la réception des données de la page) :
+
+    | Page | 1re visite avant | 1re visite après | Rechargement avant | Rechargement après | Appels API avant → après |
+    |---|---|---|---|---|---|
+    | Biens | 6,2 s | 5,1 s | 1,63 s | 1,19 s | 14 → 12 |
+    | Propriétaires | 5,9 s | 4,8 s | 1,62 s | 1,16 s | 11 → 9 |
+    | Locataires | 6,3 s | 5,4 s | 1,62 s | 1,17 s | 12 → 10 |
+
+  - **Premier banc faussé.** `vite preview` ne garde pas le code en cache : chaque rechargement revalidait une centaine de fichiers. Il a été remplacé par un petit serveur qui imite nginx (gzip, cache immuable sur `/assets`).
+  - **Non-régression (Playwright, base locale).** Mêmes contrôles sur `main` pour comparer :
+    - CGU : fenêtre bloquante sans acceptation, aucune donnée chargée avant ; fenêtre imposée si le serveur refuse malgré la mémoire ; acceptation enregistrée ; autre compte bloqué ;
+    - maintenance : redirection à l'ouverture et à la navigation, retour à l'accueil à la fin ;
+    - nom affiché dans les 3 mises en page ;
+    - statistiques chargées une fois sur les accueils propriétaire et locataire, nulle part ailleurs ;
+    - aucune erreur JS.
+  - **Contrôles techniques.** `tsc -b` OK ; build Vite OK ; ESLint : 30 erreurs, contre 31 sur `main` pour les mêmes fichiers.
+  - **Reste à faire.**
+    - **Première visite.** Elle reste dominée par le téléchargement du code (environ 500 Ko compressés), refait après chaque déploiement.
+    - **Photos des listes.** Elles sont chargées en taille réelle (jusqu'à 1 600 px) au lieu de vignettes.
+    - **Mesure en production.** Elle reste nécessaire pour vérifier la part du réseau et du VPS : une capture de l'onglet Réseau du navigateur à l'ouverture de Biens.
+- **Remplace / modifie** : — (complète T-098, T-099 et T-100)
