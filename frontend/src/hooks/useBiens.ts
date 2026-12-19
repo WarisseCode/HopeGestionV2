@@ -310,7 +310,8 @@ export function useBiens() {
       const finalData = {
         ...dataToSave,
         owner_id: Number(dataToSave.owner_id),
-        nombre_etages: Number(dataToSave.nombre_etages || 1),
+        // `|| 1` transformait 0 (plain-pied) en 1 étage. Repli sur 1 seulement si absent.
+        nombre_etages: dataToSave.nombre_etages == null ? 1 : Number(dataToSave.nombre_etages),
       };
       const saved = await saveImmeuble(finalData);
       setSuccess(t('properties.buildingSaved'));

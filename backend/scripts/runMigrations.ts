@@ -1763,6 +1763,17 @@ const MIGRATIONS: Migration[] = [
             CREATE UNIQUE INDEX IF NOT EXISTS idx_lots_unique_immeuble_entier
                 ON lots(building_id) WHERE est_immeuble_entier AND deleted_at IS NULL;
         `
+    },
+    {
+        name: '071_lots_details_supplementaires',
+        // Détails libres d'un bien, ajoutés par le gestionnaire (« Garage : 2 places »,
+        // « Entretien : inclus »…) en plus des 6 équipements fixes de lots.equipements.
+        // Liste JSON de { label, valeur? } ; affichée sur la page « Biens disponibles ».
+        // Renseignée aujourd'hui depuis le formulaire d'un immeuble loué en entier (lot technique).
+        sql: `
+            ALTER TABLE lots
+                ADD COLUMN IF NOT EXISTS details_supplementaires JSONB NOT NULL DEFAULT '[]'::jsonb;
+        `
     }
 ];
 

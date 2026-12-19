@@ -2167,3 +2167,42 @@ Mis à jour automatiquement après chaque tâche.
   - Le bout de script a été testé localement dans 3 cas : sans `frontend/.env`, avec, et sans aucun fichier.
   - `nginx -t` échoue toujours (droits sur le certificat Let's Encrypt) ; ce problème n'est pas traité ici.
 - **Remplace / modifie** : T-125 (mise en production de son frontend)
+
+### T-127 : Caractéristiques d'un immeuble loué en entier saisies dans son formulaire ; champs numériques libres
+- **Date** : 2026-12-19
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** :
+  - Quand « Location en entier » est choisi, le formulaire d'immeuble affiche une section « Caractéristiques de la location ».
+    - Champs obligatoires : loyer mensuel, superficie, nombre de chambres.
+    - Champs facultatifs : pièces, salles de bain, les 6 équipements habituels.
+    - Bouton « + Ajouter un détail » pour des détails libres, avec un nom et une valeur facultative (ex. « Garage : 2 places »).
+    - Ces informations alimentent la fenêtre de la page « Biens disponibles ».
+  - « Nombre d'étages » et « Nombre total de lots » deviennent des champs texte au clavier numérique, sans flèches. Le champ peut être vidé (vide = 0 étage) et une erreur claire s'affiche si l'on tape des lettres ou des symboles.
+- **Fichiers touchés** :
+  - Backend : backend/scripts/runMigrations.ts (migration 071), backend/utils/immeubleMode.ts, backend/routes/bienRoutes.ts, backend/routes/publicRoutes.ts.
+  - Types partagés : shared/types/index.ts, packages/shared-types/src/index.ts.
+  - Frontend : frontend/src/utils/numberInput.ts (nouveau), frontend/src/components/biens/ImmeubleForm.tsx, frontend/src/hooks/useBiens.ts, frontend/src/pages/public/BiensPublicsPage.tsx.
+  - Tests : backend/tests/routes/bien.modeLocation.test.ts, backend/tests/routes/public.trashFilter.test.ts, backend/tests/utils/immeubleMode.details.test.ts (nouveau).
+- **Décisions & justifications** :
+  - Où sont rangées les données :
+    - les caractéristiques sont enregistrées sur le lot technique de l'immeuble (T-125), dans la même transaction que l'immeuble, car c'est ce lot que lisent la page publique, les baux et les réservations ;
+    - les détails libres vont dans la nouvelle colonne `lots.details_supplementaires` (JSONB, migration 071), ce qui permettra de les proposer plus tard aussi sur les lots ordinaires.
+  - Règles côté API :
+    - le loyer, la superficie et le nombre de chambres sont obligatoires quand `locationEntier` est envoyé ;
+    - les nombres sont validés et les équipements doivent être connus ;
+    - un détail doit avoir un nom (60 caractères au plus) et une valeur facultative (120 au plus), avec 20 détails au plus ;
+    - les doublons de nom et les lignes vides sont ignorés.
+  - Compatibilité : un client qui n'envoie pas `locationEntier` (application mobile, ancien onglet) suit l'ancien chemin, et les données existantes ne changent pas.
+  - Formulaire : le bouton « Enregistrer & renseigner la location » est retiré pour un immeuble entier, devenu inutile. La fiche de location reste accessible depuis le panneau de l'immeuble.
+  - Champs numériques : `type="number"` ajoutait les flèches et renvoyait '' dès qu'on tapait une lettre ; le formulaire remplaçait alors aussitôt la valeur par 0, d'où le champ impossible à vider. Le texte saisi est maintenant gardé tel quel puis converti à l'enregistrement.
+  - Correction au passage : `useBiens` transformait 0 étage (plain-pied) en 1 (`|| 1`).
+  - Correction au passage : sur la page publique, « Tous les prix » valait en fait 1 000 000 FCFA au plus et cachait les biens plus chers, typiquement les immeubles loués en entier. Il n'applique plus de plafond, et une option « Jusqu'à 1.000.000 FCFA » a été ajoutée.
+- **Problèmes rencontrés** :
+  - Pendant le test Playwright, l'immeuble publié n'apparaissait pas sur la page publique : c'est ce qui a révélé le plafond de prix ci-dessus.
+  - Vérifications :
+    - Jest : 623 tests sur 623 passent.
+    - tsc backend et frontend, build Vite : OK.
+    - ESLint : pas plus d'erreurs que sur main.
+    - Parcours Playwright sur une base locale, sur ordinateur et sur mobile : vidage du champ des étages, erreur sur des lettres, champs obligatoires, ajout de détails, enregistrement, pré-remplissage en modification, fenêtre publique ; aucun débordement horizontal.
+- **Remplace / modifie** : T-125 (formulaire d'immeuble entier et page publique)

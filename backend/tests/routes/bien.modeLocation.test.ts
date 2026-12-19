@@ -206,6 +206,56 @@ describe('POST /api/biens/immeubles — type d\'immeuble', () => {
         expect(params[Number(iVideo) - 1]).toBe(false);
     });
 
+    it('caractéristiques d\'un immeuble entier enregistrées sur son lot technique', async () => {
+        const res = await postImmeuble({
+            modeLocation: 'entier',
+            locationEntier: {
+                loyer: 900000, superficie: 450.5, nbPieces: null, nbChambres: 4, nbSallesBain: 3,
+                equipements: ['climatisation', 'parking'],
+                details: [{ label: ' Garage ', valeur: '2 places' }, { label: 'garage' }, { label: 'Entretien' }],
+            },
+        });
+        expect(res.status).toBe(200);
+        const [sql, params] = callWith(/UPDATE lots\s+SET loyer_mensuel/)!;
+        expect(sql).toContain('details_supplementaires');
+        expect(sql).toContain('est_immeuble_entier');
+        // Lot technique créé juste avant (id 500) ; doublon « garage » ignoré, espaces retirés.
+        expect(params).toEqual([500, 900000, 450.5, null, 4, 3, ['parking', 'climatisation'],
+            JSON.stringify([{ label: 'Garage', valeur: '2 places' }, { label: 'Entretien' }])]);
+        // Écrit dans la même transaction, avant le COMMIT.
+        const sqls = calls().map(x => x.trim());
+        expect(sqls.findIndex(x => /UPDATE lots\s+SET loyer_mensuel/.test(x))).toBeLessThan(sqls.indexOf('COMMIT'));
+    });
+
+    it('immeuble par lots : locationEntier ignoré (aucune écriture sur un lot)', async () => {
+        const res = await postImmeuble({
+            modeLocation: 'lots',
+            locationEntier: { loyer: 1, superficie: 1, nbChambres: 1 },
+        });
+        expect(res.status).toBe(200);
+        expect(callWith(/UPDATE lots\s+SET loyer_mensuel/)).toBeUndefined();
+    });
+
+    it.each([
+        ['loyer manquant', { superficie: 100, nbChambres: 2 }],
+        ['superficie manquante', { loyer: 1000, nbChambres: 2 }],
+        ['chambres manquantes', { loyer: 1000, superficie: 100 }],
+    ])('caractéristique obligatoire absente (%s) : 400, aucune écriture', async (_l, loc) => {
+        const res = await postImmeuble({ modeLocation: 'entier', locationEntier: loc });
+        expect(res.status).toBe(400);
+        expect(calls().some(x => /INSERT|UPDATE/.test(x))).toBe(false);
+    });
+
+    it.each([
+        ['lettres dans le nombre de chambres', { loyer: 1000, superficie: 100, nbChambres: 'abc' }],
+        ['détail sans nom', { loyer: 1000, superficie: 100, nbChambres: 1, details: [{ label: '  ', valeur: 'x' }] }],
+        ['nom de détail trop long', { loyer: 1000, superficie: 100, nbChambres: 1, details: [{ label: 'x'.repeat(61) }] }],
+        ['équipement inconnu', { loyer: 1000, superficie: 100, nbChambres: 1, equipements: ['piscine'] }],
+    ])('saisie invalide (%s) : 400', async (_l, loc) => {
+        const res = await postImmeuble({ modeLocation: 'entier', locationEntier: loc });
+        expect(res.status).toBe(400);
+    });
+
     it('modeLocation invalide : 400 (validation)', async () => {
         const res = await postImmeuble({ modeLocation: 'moitie' });
         expect(res.status).toBe(400);

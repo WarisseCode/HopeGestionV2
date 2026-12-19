@@ -66,6 +66,23 @@ export interface LocataireDetails {
 
 export type ModeLocation = 'lots' | 'entier';
 
+/** Détail libre d'un bien (« Garage : 2 places ») — migration 071. */
+export interface DetailSupplementaire {
+    label: string;
+    valeur?: string;
+}
+
+/** Caractéristiques d'un immeuble loué en entier (enregistrées sur son lot technique). */
+export interface LocationEntier {
+    loyer: number | null;
+    superficie: number | null;
+    nbPieces: number | null;
+    nbChambres: number | null;
+    nbSallesBain: number | null;
+    equipements: string[];
+    details: DetailSupplementaire[];
+}
+
 export interface Immeuble {
     id: number;
     nom: string;
@@ -102,6 +119,7 @@ export interface Immeuble {
     videoPublique?: boolean;
     /** Lot technique qui porte la location d'un immeuble entier (baux, paiements…). */
     lotUniqueId?: number | null;
+    locationEntier?: LocationEntier | null;
 }
 
 export interface Lot {

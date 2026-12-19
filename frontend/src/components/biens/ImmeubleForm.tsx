@@ -12,9 +12,11 @@ import Input from '../ui/Input';
 import Select from '../ui/Select';
 import ImageUpload from '../ui/ImageUpload';
 import type { Immeuble } from '../../api/bienApi';
-import type { ModeLocation } from '@hopegestion/shared-types';
+import type { ModeLocation, DetailSupplementaire } from '@hopegestion/shared-types';
 import type { Proprietaire, Utilisateur } from '../../api/accountApi';
 import { useUser } from '../../contexts/UserContext';
+import { LOT_EQUIPEMENTS } from '../../utils/lotEquipements';
+import { parseNumberInput, numberToDraft, type NumberRule } from '../../utils/numberInput';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -106,6 +108,42 @@ const validateField = (field: string, value: any, data?: Partial<Immeuble>): str
   }
 };
 
+// Champs numériques saisis en texte libre (cf. utils/numberInput) : le texte tapé est gardé
+// tel quel dans `drafts` (vide autorisé, lettres signalées) et converti à l'enregistrement.
+type NumField = 'nombre_etages' | 'total_lots' | 'loyer' | 'superficie' | 'nbPieces' | 'nbChambres' | 'nbSallesBain';
+const NUM_RULES: Record<NumField, NumberRule> = {
+  nombre_etages: { max: 200 },
+  total_lots:    { max: 10000 },
+  loyer:         { max: 10_000_000_000 },
+  superficie:    { decimal: true, max: 1_000_000 },
+  nbPieces:      { max: 999 },
+  nbChambres:    { max: 999 },
+  nbSallesBain:  { max: 999 },
+};
+// Immeuble loué en entier : caractéristiques à renseigner obligatoirement.
+const ENTIER_REQUIRED: { field: NumField; message: string }[] = [
+  { field: 'loyer',      message: 'Le loyer mensuel est requis' },
+  { field: 'superficie', message: 'La superficie est requise' },
+  { field: 'nbChambres', message: 'Le nombre de chambres est requis (0 si aucune)' },
+];
+const DETAILS_MAX = 20;
+
+type Drafts = Record<NumField, string>;
+const buildDrafts = (im: Partial<Immeuble>): Drafts => {
+  const loc = im.locationEntier;
+  return {
+    // Vide = 0 (plain-pied) ; « 0 » affiché par défaut, mais effaçable.
+    nombre_etages: numberToDraft(im.nombre_etages ?? 0),
+    total_lots:    im.total_lots ? numberToDraft(im.total_lots) : '',
+    // Loyer et superficie à 0 = pas encore renseignés (lot technique tout juste créé).
+    loyer:         loc?.loyer ? numberToDraft(loc.loyer) : '',
+    superficie:    loc?.superficie ? numberToDraft(loc.superficie) : '',
+    nbPieces:      numberToDraft(loc?.nbPieces),
+    nbChambres:    numberToDraft(loc?.nbChambres),
+    nbSallesBain:  numberToDraft(loc?.nbSallesBain),
+  };
+};
+
 const STEP_REQUIRED_FIELDS: Record<number, string[]> = {
   0: ['nom', 'total_lots'],
   1: ['ville'],
@@ -144,6 +182,10 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
 
   const [formData, setFormData] = useState<Partial<Immeuble>>(buildDefaults(immeuble));
   const [photoPreviews, setPhotoPreviews] = useState<string[]>(immeuble.photos || []);
+  const [drafts, setDrafts] = useState<Drafts>(() => buildDrafts(immeuble));
+  // Immeuble entier : équipements cochés et détails libres (« Garage : 2 places »).
+  const [equipements, setEquipements] = useState<string[]>(immeuble.locationEntier?.equipements ?? []);
+  const [details, setDetails] = useState<DetailSupplementaire[]>(immeuble.locationEntier?.details ?? []);
 
   // ── Effects ───────────────────────────────────────────────────────────────
 
@@ -174,7 +216,12 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
 
     setFormData(updated);
     setPhotoPreviews(immeuble.photos || []);
+    setDrafts(buildDrafts(immeuble));
+    setEquipements(immeuble.locationEntier?.equipements ?? []);
+    setDetails(immeuble.locationEntier?.details ?? []);
   }, [immeuble.id, proprietaires.length, gestionnaires.length, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const isEntierMode = formData.modeLocation === 'entier';
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -191,6 +238,35 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
 
   const getError = (field: string) =>
     touched[field] ? fieldErrors[field] || '' : '';
+
+  // ── Champs numériques (texte libre) ──────────────────────────────────────
+
+  const numParsed = (f: NumField) => parseNumberInput(drafts[f], NUM_RULES[f]);
+
+  const setDraft = (f: NumField, raw: string) => {
+    setDrafts(prev => ({ ...prev, [f]: raw }));
+    // Étages et nombre de lots restent aussi dans formData (validation et récapitulatif existants).
+    if (f === 'nombre_etages' || f === 'total_lots') {
+      const { value } = parseNumberInput(raw, NUM_RULES[f]);
+      handleChange(f, f === 'nombre_etages' ? (value ?? 0) : (value ?? undefined));
+    }
+  };
+
+  // Erreur d'un champ numérique : format (affichée tout de suite), puis champ obligatoire
+  // manquant (affichée une fois le champ quitté ou après « Suivant »).
+  const numError = (f: NumField): string => {
+    const { value, error } = numParsed(f);
+    if (error) return error;
+    if (f === 'total_lots') return getError('total_lots');
+    const required = isEntierMode && ENTIER_REQUIRED.find(r => r.field === f);
+    if (required && touched[f] && (value === null || (f === 'loyer' && value === 0))) return required.message;
+    return '';
+  };
+
+  const updateDetail = (index: number, key: keyof DetailSupplementaire, value: string) =>
+    setDetails(prev => prev.map((d, i) => (i === index ? { ...d, [key]: value } : d)));
+  const addDetail = () => setDetails(prev => (prev.length >= DETAILS_MAX ? prev : [...prev, { label: '', valeur: '' }]));
+  const removeDetail = (index: number) => setDetails(prev => prev.filter((_, i) => i !== index));
 
   // Photo gallery handlers
   const handlePhotoAdd = (url: string) => {
@@ -233,16 +309,38 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
 
   // ── Step navigation ───────────────────────────────────────────────────────
 
+  // Étape 1 : saisies numériques invalides et caractéristiques obligatoires d'un immeuble entier.
+  const step0Problems = (): string[] => {
+    const problems: string[] = [];
+    const visible: NumField[] = isEntierMode
+      ? ['nombre_etages', 'loyer', 'superficie', 'nbPieces', 'nbChambres', 'nbSallesBain']
+      : ['nombre_etages', 'total_lots'];
+    visible.forEach(f => { if (numParsed(f).error) problems.push(numParsed(f).error); });
+    if (isEntierMode) {
+      ENTIER_REQUIRED.forEach(({ field, message }) => {
+        const { value, error } = numParsed(field);
+        if (!error && (value === null || (field === 'loyer' && value === 0))) problems.push(message);
+      });
+      if (details.some(d => !d.label.trim() && (d.valeur || '').trim())) {
+        problems.push('Chaque détail ajouté doit avoir un nom');
+      }
+    }
+    return [...new Set(problems)];
+  };
+
   const isStepValid = (step = currentStep): boolean => {
+    if (step === 0 && step0Problems().length > 0) return false;
     const fields = STEP_REQUIRED_FIELDS[step];
     if (!fields) return true;
     return fields.every(f => !validateField(f, (formData as any)[f], formData));
   };
 
   // Messages des champs requis manquants de l'étape courante (affichés près de « Suivant »)
-  const stepMissing = (STEP_REQUIRED_FIELDS[currentStep] || [])
-    .map(f => validateField(f, formData[f as keyof typeof formData], formData))
-    .filter(Boolean);
+  const stepMissing = [...new Set([
+    ...(STEP_REQUIRED_FIELDS[currentStep] || [])
+      .map(f => validateField(f, formData[f as keyof typeof formData], formData)),
+    ...(currentStep === 0 ? step0Problems() : []),
+  ].filter(Boolean))];
 
   const handleNext = () => {
     const fields = STEP_REQUIRED_FIELDS[currentStep] || [];
@@ -255,9 +353,13 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
       newTouched[f] = true;
     });
 
+    // Immeuble entier : afficher les erreurs des caractéristiques obligatoires.
+    if (currentStep === 0 && isEntierMode) ENTIER_REQUIRED.forEach(r => { newTouched[r.field] = true; });
+
     setFieldErrors(prev => ({ ...prev, ...newErrors }));
     setTouched(prev => ({ ...prev, ...newTouched }));
     if (Object.keys(newErrors).length > 0) return;
+    if (currentStep === 0 && step0Problems().length > 0) return;
 
     setDirection(1);
     setCurrentStep(prev => Math.min(prev + 1, STEPS.length - 1));
@@ -282,9 +384,37 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
     setCurrentStep(step);
   };
 
+  // Données envoyées à l'API : champs numériques convertis (vide = 0 étage), et pour un
+  // immeuble entier ses caractéristiques (enregistrées par l'API sur son lot technique).
+  const buildPayload = (): Partial<Immeuble> => {
+    const { locationEntier: _ignored, ...rest } = formData; // eslint-disable-line @typescript-eslint/no-unused-vars
+    const payload: Partial<Immeuble> = {
+      ...rest,
+      nombre_etages: numParsed('nombre_etages').value ?? 0,
+      total_lots: isEntierMode ? rest.total_lots : (numParsed('total_lots').value ?? undefined),
+    };
+    if (isEntierMode) {
+      payload.locationEntier = {
+        loyer:        numParsed('loyer').value,
+        superficie:   numParsed('superficie').value,
+        nbPieces:     numParsed('nbPieces').value,
+        nbChambres:   numParsed('nbChambres').value,
+        nbSallesBain: numParsed('nbSallesBain').value,
+        equipements,
+        // Lignes laissées vides : ignorées.
+        details: details
+          .map(d => ({ label: d.label.trim(), valeur: (d.valeur || '').trim() }))
+          .filter(d => d.label)
+          .map(d => (d.valeur ? d : { label: d.label })),
+      };
+    }
+    return payload;
+  };
+
   const handleSubmit = async (addLots = false) => {
-    if (addLots && onSaveAndAddLots) await onSaveAndAddLots(formData);
-    else await onSave(formData);
+    const payload = buildPayload();
+    if (addLots && onSaveAndAddLots) await onSaveAndAddLots(payload);
+    else await onSave(payload);
   };
 
   // ── Derived values ────────────────────────────────────────────────────────
@@ -293,7 +423,7 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
   const isLastStep = currentStep === STEPS.length - 1;
   const isOptional = !STEPS[currentStep].required && !isLastStep;
 
-  const isEntier = formData.modeLocation === 'entier';
+  const isEntier = isEntierMode;
   // Le type d'immeuble change sur un immeuble existant : l'API vérifie les lots et baux.
   const modeChanged = !!immeuble.id && (immeuble.modeLocation || 'lots') !== (formData.modeLocation || 'lots');
   const ownerLabel = (p: Proprietaire) =>
@@ -470,36 +600,180 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                     />
                     <Input
                       label="Nombre d'étages"
-                      type="number"
-                      min={0}
-                      value={formData.nombre_etages ?? 0}
-                      showZero
-                      onChange={e => handleChange('nombre_etages',
-                        e.target.value === '' ? 0 : parseInt(e.target.value))}
-                      helperText="0 si plain-pied"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder="0"
+                      value={drafts.nombre_etages}
+                      onChange={e => setDraft('nombre_etages', e.target.value)}
+                      error={numError('nombre_etages')}
+                      helperText="0 ou vide si plain-pied"
                     />
                   </div>
 
                   {isEntier ? (
-                    <div className="flex items-start gap-2.5 p-3.5 bg-base-200 rounded-xl">
-                      <Info size={15} className="text-base-content/50 mt-0.5 flex-shrink-0" />
-                      <p className="text-sm text-base-content/70 leading-snug">
-                        Le loyer, les charges, la surface et les équipements se renseignent dans la
-                        <strong> fiche de location</strong> de l'immeuble, juste après l'enregistrement.
-                      </p>
-                    </div>
+                    /* Immeuble loué en entier : ce qui s'affiche sur la page « Biens disponibles ».
+                       L'API l'enregistre sur la fiche de location (lot technique) de l'immeuble. */
+                    <section className="space-y-4 rounded-2xl border-2 border-base-300 p-4">
+                      <div>
+                        <h3 className="text-sm font-semibold text-base-content">Caractéristiques de la location</h3>
+                        <p className="text-xs text-base-content/60 mt-0.5">
+                          Affichées sur la page « Biens disponibles » quand l'immeuble est publié.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <Input
+                          amount
+                          label="Loyer mensuel (FCFA)"
+                          placeholder="Ex : 900 000"
+                          value={drafts.loyer}
+                          onChange={e => setDraft('loyer', e.target.value)}
+                          onBlur={() => setTouched(prev => ({ ...prev, loyer: true }))}
+                          required
+                          error={numError('loyer')}
+                        />
+                        <Input
+                          label="Superficie (m²)"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="Ex : 450"
+                          value={drafts.superficie}
+                          onChange={e => setDraft('superficie', e.target.value)}
+                          onBlur={() => setTouched(prev => ({ ...prev, superficie: true }))}
+                          required
+                          error={numError('superficie')}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3">
+                        <Input
+                          label="Chambres"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          placeholder="Ex : 4"
+                          value={drafts.nbChambres}
+                          onChange={e => setDraft('nbChambres', e.target.value)}
+                          onBlur={() => setTouched(prev => ({ ...prev, nbChambres: true }))}
+                          required
+                          error={numError('nbChambres')}
+                        />
+                        <Input
+                          label="Pièces"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          placeholder="Ex : 12"
+                          value={drafts.nbPieces}
+                          onChange={e => setDraft('nbPieces', e.target.value)}
+                          error={numError('nbPieces')}
+                        />
+                        <Input
+                          label="Salles de bain"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          placeholder="Ex : 3"
+                          value={drafts.nbSallesBain}
+                          onChange={e => setDraft('nbSallesBain', e.target.value)}
+                          error={numError('nbSallesBain')}
+                        />
+                      </div>
+
+                      {/* Équipements : mêmes cases que pour un lot */}
+                      <fieldset>
+                        <legend className="block text-sm font-semibold text-base-content/80 mb-1.5">
+                          Équipements
+                        </legend>
+                        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:grid-cols-3 gap-2">
+                          {LOT_EQUIPEMENTS.map(eq => {
+                            const checked = equipements.includes(eq.code);
+                            return (
+                              <label
+                                key={eq.code}
+                                className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm cursor-pointer transition-colors
+                                  ${checked ? 'border-primary bg-primary/10 text-base-content' : 'border-base-300 text-base-content/80 hover:border-primary/50'}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="checkbox checkbox-primary checkbox-sm"
+                                  checked={checked}
+                                  onChange={() => setEquipements(prev => (checked
+                                    ? prev.filter(c => c !== eq.code)
+                                    : [...prev, eq.code]))}
+                                />
+                                <span>{eq.label}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+
+                      {/* Détails libres : le gestionnaire nomme ce qu'il veut mettre en avant */}
+                      <fieldset>
+                        <legend className="block text-sm font-semibold text-base-content/80 mb-0.5">
+                          Autres détails <span className="font-normal text-base-content/50">(facultatif)</span>
+                        </legend>
+                        <p className="text-xs text-base-content/60 mb-2">
+                          Ex : Garage — 2 places, Entretien — inclus, Groupe électrogène.
+                        </p>
+                        <div className="space-y-2">
+                          {details.map((d, i) => (
+                            <div key={i} className="flex flex-col sm:flex-row gap-2 sm:items-start p-2 sm:p-0 rounded-xl border border-base-300 sm:border-0">
+                              <div className="flex-1 min-w-0">
+                                <Input
+                                  aria-label={`Nom du détail ${i + 1}`}
+                                  placeholder="Nom (ex : Garage)"
+                                  maxLength={60}
+                                  value={d.label}
+                                  onChange={e => updateDetail(i, 'label', e.target.value)}
+                                  error={!d.label.trim() && (d.valeur || '').trim() ? 'Donnez un nom à ce détail' : ''}
+                                />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <Input
+                                  aria-label={`Valeur du détail ${i + 1}`}
+                                  placeholder="Valeur, facultatif (ex : 2 places)"
+                                  maxLength={120}
+                                  value={d.valeur || ''}
+                                  onChange={e => updateDetail(i, 'valeur', e.target.value)}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => removeDetail(i)}
+                                className="btn btn-ghost btn-sm text-error self-end sm:self-auto sm:mt-1.5 gap-1"
+                                aria-label={`Supprimer le détail ${d.label || i + 1}`}
+                              >
+                                <Trash2 size={16} /> <span className="sm:hidden">Supprimer</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={addDetail}
+                          disabled={details.length >= DETAILS_MAX}
+                          className="btn btn-outline btn-sm btn-primary gap-1.5 mt-2"
+                        >
+                          <Plus size={15} /> Ajouter un détail
+                        </button>
+                      </fieldset>
+                    </section>
                   ) : (
                     <Input
                       label="Nombre total de lots"
-                      type="number"
-                      min={1}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
                       placeholder="Ex : 12"
-                      value={formData.total_lots ?? ''}
-                      onChange={e => handleChange('total_lots',
-                        e.target.value === '' ? undefined : parseInt(e.target.value))}
+                      value={drafts.total_lots}
+                      onChange={e => setDraft('total_lots', e.target.value)}
                       onBlur={() => handleBlur('total_lots')}
                       required
-                      error={getError('total_lots')}
+                      error={numError('total_lots')}
                       helperText="Nombre total d'appartements / locaux dans ce bien"
                     />
                   )}
@@ -920,7 +1194,8 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
           ) : (
             <div className="flex flex-wrap items-center justify-end gap-2">
               {/* Bouton Enregistrer & Ajouter Lots (création uniquement) */}
-              {!immeuble.id && onSaveAndAddLots && (
+              {/* Immeuble entier : ses caractéristiques sont saisies ici, pas de lots à ajouter. */}
+              {!immeuble.id && onSaveAndAddLots && !isEntier && (
                 <Button
                   variant="ghost"
                   onClick={() => handleSubmit(true)}
@@ -928,7 +1203,7 @@ const ImmeubleForm: React.FC<ImmeubleFormProps> = ({
                   className="flex items-center gap-2 border border-primary text-primary hover:bg-primary/5"
                 >
                   <Plus size={15} />
-                  {isEntier ? 'Enregistrer & renseigner la location' : 'Enregistrer & Ajouter lots'}
+                  Enregistrer & Ajouter lots
                 </Button>
               )}
 

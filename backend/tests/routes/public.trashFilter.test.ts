@@ -53,7 +53,8 @@ const lots = [
     { id: 12, building_id: 2, statut: 'disponible', surface: 40, loyer_mensuel: 80000, deleted_at: null, est_immeuble_entier: false },
     { id: 13, building_id: 1, statut: 'occupe', surface: 70, loyer_mensuel: 150000, deleted_at: null, est_immeuble_entier: false },
     // Lots techniques des immeubles entiers
-    { id: 30, building_id: 3, statut: 'disponible', surface: 400, loyer_mensuel: 900000, deleted_at: null, est_immeuble_entier: true },
+    { id: 30, building_id: 3, statut: 'disponible', surface: 400, loyer_mensuel: 900000, deleted_at: null, est_immeuble_entier: true,
+      equipements: ['climatisation'], details_supplementaires: [{ label: 'Garage', valeur: '2 places' }, { label: 'Entretien' }] },
     { id: 31, building_id: 3, statut: 'disponible', surface: 400, loyer_mensuel: 700000, deleted_at: DELETED, est_immeuble_entier: true },
     { id: 40, building_id: 4, statut: 'disponible', surface: 300, loyer_mensuel: 500000, deleted_at: null, est_immeuble_entier: true },
     { id: 50, building_id: 5, statut: 'disponible', surface: 200, loyer_mensuel: 400000, deleted_at: null, est_immeuble_entier: true },
@@ -176,6 +177,12 @@ describe('GET /api/public/lots — immeubles (loués en entier et publiés uniqu
         const res = await request(app).get('/api/public/lots');
         const b3 = res.body.find((i: any) => i.isBuilding && i.buildingId === 3);
         expect(b3).toMatchObject({ id: 30, titre: 'Siège Entier', loyer: 900000, surface: 400 });
+    });
+
+    it('équipements puis détails libres saisis par le gestionnaire (migration 071)', async () => {
+        const res = await request(app).get('/api/public/lots');
+        const b3 = res.body.find((i: any) => i.isBuilding && i.buildingId === 3);
+        expect(b3.amenities).toEqual(['Climatisation', 'Garage : 2 places', 'Entretien']);
     });
 
     it('immeuble « par lots » → jamais présenté comme un immeuble', async () => {
