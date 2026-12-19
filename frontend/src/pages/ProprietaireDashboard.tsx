@@ -26,7 +26,14 @@ const formatCurrency = (amount: number) =>
     new Intl.NumberFormat('fr-FR').format(amount) + ' FCFA';
 
 const ProprietaireDashboard: React.FC = () => {
-    const { user, stats, loading } = useUser();
+    const { user, stats, loading, refreshStats } = useUser();
+    // Statistiques demandées à l'ouverture de l'accueil (plus chargées d'office par UserProvider, T-128).
+    // Dépendance sur l'identifiant seul : refreshStats change à chaque rendu du fournisseur et
+    // relancerait l'appel en boucle. Les statistiques précédentes restent affichées pendant l'appel.
+    React.useEffect(() => {
+      if (user) refreshStats();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id]);
     const navigate = useNavigate();
     const [period, setPeriod] = useState<Period>('30d');
     const [chartData, setChartData] = useState<{ name: string; revenus: number; depenses: number }[]>([]);

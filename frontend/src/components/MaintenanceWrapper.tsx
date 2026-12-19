@@ -48,7 +48,12 @@ const MaintenanceWrapper: React.FC<MaintenanceWrapperProps> = ({ children }) => 
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [message, setMessage] = useState('Site en maintenance. Merci de votre patience.');
   const [isAdmin, setIsAdmin] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+
+  // Chemin courant lu via une ref : la vérification ne dépend plus de la navigation.
+  // Avant, `checkStatus` dépendait de `location.pathname` et refaisait un appel réseau
+  // à chaque changement de page ; seul le sondage de 30 s (et le montage) appelle désormais le serveur.
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
 
   const checkStatus = useCallback(async () => {
     try {
@@ -69,7 +74,7 @@ const MaintenanceWrapper: React.FC<MaintenanceWrapperProps> = ({ children }) => 
         // Maintenance active
         setMaintenanceState('active');
         setScheduledAt(null);
-        if (!admin && !isExcluded(location.pathname)) {
+        if (!admin && !isExcluded(pathnameRef.current)) {
           navigate('/maintenance', { replace: true });
         }
       } else if (scheduled && scheduled > now) {
@@ -82,22 +87,28 @@ const MaintenanceWrapper: React.FC<MaintenanceWrapperProps> = ({ children }) => 
         setMaintenanceState('idle');
         setScheduledAt(null);
         // Si on est sur /maintenance alors que tout est off, retourner à l'accueil
-        if (location.pathname === '/maintenance') {
+        if (pathnameRef.current === '/maintenance') {
           navigate('/', { replace: true });
         }
       }
     } catch {
       // Fail-open : erreur réseau → laisser passer, ne pas bloquer
       setMaintenanceState('idle');
-    } finally {
-      setIsLoading(false);
     }
-  }, [navigate, location.pathname]);
+  }, [navigate]);
 
   // Vérification initiale
   useEffect(() => {
     checkStatus();
   }, [checkStatus]);
+
+  // Maintenance déjà connue active : une navigation vers une page non exclue renvoie
+  // sur /maintenance sans attendre le prochain sondage.
+  useEffect(() => {
+    if (maintenanceState === 'active' && !isAdmin && !isExcluded(location.pathname)) {
+      navigate('/maintenance', { replace: true });
+    }
+  }, [maintenanceState, isAdmin, location.pathname, navigate]);
 
   // Polling toutes les 30 secondes
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -108,8 +119,11 @@ const MaintenanceWrapper: React.FC<MaintenanceWrapperProps> = ({ children }) => 
     };
   }, [checkStatus]);
 
-  // Pendant le chargement initial : rien (évite le flash de contenu)
-  if (isLoading) return null;
+  // Pas d'attente du statut au premier affichage (T-128) : le site est rendu tout de suite et la
+  // vérification tourne en parallèle. Avant, l'écran restait vide le temps de cet appel, puis
+  // l'appel CGU, puis le profil (trois allers-retours en série avant le moindre contenu).
+  // La maintenance active est rare et déjà « fail-open » : dans ce cas, la redirection arrive
+  // dès la réponse, après un court affichage de la page.
 
   // Maintenance active, non-admin, et pas sur une route exclue → null (le redirect se fait dans checkStatus)
   if (maintenanceState === 'active' && !isAdmin && !isExcluded(location.pathname)) {

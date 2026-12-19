@@ -15,8 +15,44 @@ interface CguGateProps {
     children: React.ReactNode;
 }
 
+// Mémoire « CGU déjà acceptées » par utilisateur (T-128). Elle évite d'attendre l'appel
+// /cgu/status avant d'afficher le tableau de bord à chaque ouverture. Ce n'est qu'un raccourci
+// d'affichage : l'appel part quand même en arrière-plan, et si le serveur répond « non acceptées »
+// (nouvelle version des CGU, autre appareil…), la fenêtre de consentement s'affiche par-dessus.
+// Un compte qui n'a jamais accepté sur ce navigateur reste bloqué comme avant.
+const CGU_OK_KEY = 'cgu-ok';
+
+function readLocalUserId(token: string): string | null {
+    try {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        return payload.id != null ? String(payload.id) : null;
+    } catch {
+        return null;
+    }
+}
+
+function rememberedAccepted(): boolean {
+    try {
+        const token = localStorage.getItem('userToken');
+        const id = token ? readLocalUserId(token) : null;
+        return id !== null && localStorage.getItem(CGU_OK_KEY) === id;
+    } catch {
+        return false;
+    }
+}
+
+function rememberAccepted(accepted: boolean) {
+    try {
+        const token = localStorage.getItem('userToken');
+        const id = token ? readLocalUserId(token) : null;
+        if (accepted && id) localStorage.setItem(CGU_OK_KEY, id);
+        else localStorage.removeItem(CGU_OK_KEY);
+    } catch { /* stockage indisponible : on garde le comportement bloquant */ }
+}
+
 const CguGate: React.FC<CguGateProps> = ({ children }) => {
-    const [isLoading, setIsLoading] = useState(true);
+    // Acceptation déjà connue pour cet utilisateur : pas d'écran vide pendant la vérification
+    const [isLoading, setIsLoading] = useState(() => !rememberedAccepted());
     const [needsAcceptance, setNeedsAcceptance] = useState(false);
     const [currentVersion, setCurrentVersion] = useState<string | null>(null);
     const [checked, setChecked] = useState(false);
@@ -39,6 +75,7 @@ const CguGate: React.FC<CguGateProps> = ({ children }) => {
                 if (isAdmin) { setIsLoading(false); return; }
 
                 const data = await apiCall<{ accepted: boolean; currentVersion: string }>(`${API_URL}/cgu/status`);
+                rememberAccepted(data.accepted);
                 setNeedsAcceptance(!data.accepted);
                 setCurrentVersion(data.currentVersion);
             } catch (error) {
@@ -61,6 +98,7 @@ const CguGate: React.FC<CguGateProps> = ({ children }) => {
                 method: 'POST',
                 body: JSON.stringify({ version: currentVersion }),
             });
+            rememberAccepted(true);
             setNeedsAcceptance(false);
         } catch (error) {
             console.error('Error accepting CGU:', error);

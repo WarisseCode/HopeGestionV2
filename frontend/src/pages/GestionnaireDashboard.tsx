@@ -143,7 +143,7 @@ const ProgressBar: React.FC<{ value: number; className: string }> = ({ value, cl
 );
 
 const GestionnaireDashboard: React.FC = () => {
-  const { stats, loading: userLoading } = useUser();
+  const { loading: userLoading } = useUser();
   const { t } = useTranslation();
   const navigate = useNavigate();
 
@@ -203,7 +203,9 @@ const GestionnaireDashboard: React.FC = () => {
     };
 
     fetchKPIs();
-  }, [stats, refreshKey]);
+    // Plus de dépendance aux statistiques du contexte (T-128) : elles déclenchaient un second
+    // chargement des KPI à leur arrivée, sans que cette page ne les affiche.
+  }, [refreshKey]);
 
   // Nombre d'alertes (même source que le badge du menu, DashboardLayout)
   useEffect(() => {
