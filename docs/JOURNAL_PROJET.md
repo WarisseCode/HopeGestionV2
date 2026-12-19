@@ -2144,3 +2144,26 @@ Mis à jour automatiquement après chaque tâche.
     - ESLint : pas plus d'erreurs que sur main.
     - Parcours Playwright sur une base locale (création d'un immeuble entier, publication, choix des photos et de la vidéo, page publique, réservation), sur ordinateur et sur mobile, sans débordement horizontal.
 - **Remplace / modifie** : T-124 (page « Biens disponibles »)
+
+### T-126 : Le déploiement ne reconstruisait plus le frontend
+- **Date** : 2026-12-19
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** :
+  - Le gestionnaire ne voyait pas le nouveau formulaire d'immeuble (T-125) en production.
+  - Cause : dans `.github/workflows/deploy.yml`, l'étape frontend lançait `source .env && npm run build`. Comme `frontend/.env` n'existe pas sur le VPS, `npm run build` n'était jamais exécuté, sans que le déploiement échoue.
+  - Ampleur : les logs GitHub Actions montrent qu'aucun déploiement réussi n'a reconstruit le frontend depuis le run du 2026-09-21. Seuls le backend et les migrations étaient mis à jour.
+- **Fichiers touchés** : .github/workflows/deploy.yml
+- **Décisions & justifications** :
+  - `frontend/.env` est chargé s'il existe et reste prioritaire.
+  - Sinon, le build utilise des valeurs par défaut :
+    - `VITE_API_URL=https://hopegestion.com/api`, la valeur documentée dans `docs/DEPLOIEMENT_VPS.md` ;
+    - `VITE_GOOGLE_CLIENT_ID` repris de `GOOGLE_CLIENT_ID` dans `backend/.env` : le jeton Google doit viser le même client OAuth que celui vérifié par le backend, et cette valeur est publique.
+  - `npm run build` n'est plus derrière un `&&` : avec `set -e`, un échec du build arrête maintenant le déploiement.
+  - Une ligne de log indique le nombre de fichiers produits, ce qui prouve que le frontend a bien été reconstruit.
+- **Problèmes rencontrés** :
+  - En T-124, j'avais signalé à tort ce message « .env: No such file or directory » comme non bloquant.
+  - Le prochain déploiement publiera d'un coup toutes les modifications frontend fusionnées depuis septembre (à confirmer : le frontend a peut-être été reconstruit à la main sur le VPS entre-temps).
+  - Le bout de script a été testé localement dans 3 cas : sans `frontend/.env`, avec, et sans aucun fichier.
+  - `nginx -t` échoue toujours (droits sur le certificat Let's Encrypt) ; ce problème n'est pas traité ici.
+- **Remplace / modifie** : T-125 (mise en production de son frontend)
