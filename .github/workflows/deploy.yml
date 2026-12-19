@@ -56,7 +56,20 @@ jobs:
           cd /var/www/hopegestion/frontend
           npm ci --legacy-peer-deps
           rm -rf node_modules/.vite
-          source .env && npm run build
+          # `source .env && npm run build` sautait le build sans erreur quand frontend/.env
+          # manquait (set -e ignore un échec à gauche de &&) : le site servait un ancien frontend.
+          # .env reste prioritaire s'il existe ; sinon valeurs de production par défaut.
+          if [ -f .env ]; then set -a; . ./.env; set +a; fi
+          if [ -z "${VITE_GOOGLE_CLIENT_ID:-}" ] && [ -f ../backend/.env ]; then
+            # Même client OAuth que le backend (le jeton Google doit viser cette audience).
+            VITE_GOOGLE_CLIENT_ID="$(grep -E '^GOOGLE_CLIENT_ID=' ../backend/.env | tail -1 | cut -d= -f2- | tr -d "\"'\r" || true)"
+          fi
+          export VITE_API_URL="${VITE_API_URL:-https://hopegestion.com/api}"
+          export VITE_GOOGLE_CLIENT_ID="${VITE_GOOGLE_CLIENT_ID:-}"
+          [ -n "$VITE_GOOGLE_CLIENT_ID" ] || echo "⚠️ VITE_GOOGLE_CLIENT_ID vide : connexion Google indisponible"
+          npm run build
+          # Preuve dans les logs que le frontend a bien été reconstruit.
+          echo "Frontend construit : $(ls -1 dist/assets | wc -l) fichiers dans dist/assets"
 
           # ── Nginx ──
           nginx -t && systemctl reload nginx
