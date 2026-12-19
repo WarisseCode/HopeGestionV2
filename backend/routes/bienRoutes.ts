@@ -14,7 +14,7 @@ import { isLotEquipement, normalizeLotEquipements } from '../utils/lotEquipement
 import { propertyLimitMessage } from '../middleware/subscriptionLimits';
 import {
     isModeLocation, ModeLocation, LOT_IMMEUBLE_ENTIER_REF, STATUTS_BAIL_EN_COURS,
-    sanitizePhotosPubliques, toStringArray,
+    sanitizePhotosPubliques, toStringArray, isDetailSupplementaire, normalizeDetails, DETAILS_MAX,
 } from '../utils/immeubleMode';
 
 dotenv.config();
@@ -38,6 +38,23 @@ const immeubleRules = [
     body('publie').optional().isBoolean({ strict: true }).withMessage('publie doit être vrai ou faux'),
     body('photosPubliques').optional().isArray({ max: 10 }).withMessage('photosPubliques doit être une liste (10 au plus)'),
     body('videoPublique').optional().isBoolean({ strict: true }).withMessage('videoPublique doit être vrai ou faux'),
+    // Caractéristiques d'un immeuble loué en entier, saisies dans son formulaire et
+    // enregistrées sur son lot technique (c'est lui que lit la page publique).
+    body('locationEntier').optional({ nullable: true }).isObject().withMessage('locationEntier invalide')
+        .bail().custom((v: any) => v === null || (
+            v.loyer != null && v.superficie != null && v.nbChambres != null
+        )).withMessage('Loyer, superficie et nombre de chambres sont obligatoires pour un immeuble loué en entier'),
+    body('locationEntier.loyer').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('Loyer invalide'),
+    body('locationEntier.superficie').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('Superficie invalide'),
+    body('locationEntier.nbPieces').optional({ nullable: true }).isInt({ min: 0, max: 999 }).withMessage('Nombre de pièces invalide (0 à 999)'),
+    body('locationEntier.nbChambres').optional({ nullable: true }).isInt({ min: 0, max: 999 }).withMessage('Nombre de chambres invalide (0 à 999)'),
+    body('locationEntier.nbSallesBain').optional({ nullable: true }).isInt({ min: 0, max: 999 }).withMessage('Nombre de salles de bain invalide (0 à 999)'),
+    body('locationEntier.equipements').optional({ nullable: true }).isArray({ max: 20 }).withMessage('equipements doit être une liste')
+        .bail().custom((values: unknown[]) => values.every(isLotEquipement)).withMessage('Équipement inconnu'),
+    body('locationEntier.details').optional({ nullable: true }).isArray({ max: DETAILS_MAX })
+        .withMessage(`Détails : une liste de ${DETAILS_MAX} éléments au plus`)
+        .bail().custom((values: unknown[]) => values.every(isDetailSupplementaire))
+        .withMessage('Détail invalide : un nom (60 caractères max.) et une valeur facultative (120 max.)'),
 ];
 const lotRules = [
     body('id').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1 }).withMessage('id invalide'),
@@ -76,13 +93,27 @@ const bienIdParam = [param('id').isInt({ min: 1 }).withMessage('Identifiant inva
 // Champs « type d'immeuble / publication » (migration 070). Comme pour les lots, ils ne sont
 // traités que s'ils sont présents dans la requête : l'application mobile et les anciens
 // onglets ne les envoient pas, et leur enregistrement ne doit rien changer à ces réglages.
-const IMMEUBLE_MODE_KEYS = ['modeLocation', 'publie', 'photosPubliques', 'videoPublique'] as const;
+const IMMEUBLE_MODE_KEYS = ['modeLocation', 'publie', 'photosPubliques', 'videoPublique', 'locationEntier'] as const;
 
 const hasKey = (obj: unknown, key: string) =>
     !!obj && Object.prototype.hasOwnProperty.call(obj, key);
 
 const placeholders = (values: readonly string[], offset: number) =>
     values.map((_, i) => `$${offset + i}`).join(', ');
+
+const nullableNumber = (v: unknown): number | null =>
+    v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
+
+/** Lot technique lu par GET /immeubles → caractéristiques affichées dans le formulaire. */
+const formatLocationEntier = (raw: any) => (raw ? {
+    loyer: nullableNumber(raw.loyer),
+    superficie: nullableNumber(raw.superficie),
+    nbPieces: nullableNumber(raw.nbPieces),
+    nbChambres: nullableNumber(raw.nbChambres),
+    nbSallesBain: nullableNumber(raw.nbSallesBain),
+    equipements: normalizeLotEquipements(raw.equipements),
+    details: normalizeDetails(raw.details),
+} : null);
 
 interface ModePlan {
     nextMode: ModeLocation;
@@ -196,6 +227,22 @@ async function applyModeAndPublication(
         lotUniqueId = null;
     }
 
+    // Caractéristiques saisies dans le formulaire de l'immeuble → son lot technique.
+    // Champs absents (null) = non renseignés ; le loyer est obligatoire (NOT NULL en base).
+    const loc = body.locationEntier;
+    if (entier && lotUniqueId && loc && typeof loc === 'object') {
+        await dbClient.query(
+            `UPDATE lots
+                SET loyer_mensuel = $2, surface = $3, nb_pieces = $4, nb_chambres = $5,
+                    nb_salles_bain = $6, equipements = $7, details_supplementaires = $8,
+                    updated_at = CURRENT_TIMESTAMP
+              WHERE id = $1 AND est_immeuble_entier`,
+            [lotUniqueId, Number(loc.loyer) || 0, nullableNumber(loc.superficie), nullableNumber(loc.nbPieces),
+             nullableNumber(loc.nbChambres), nullableNumber(loc.nbSallesBain),
+             normalizeLotEquipements(loc.equipements), JSON.stringify(normalizeDetails(loc.details))]
+        );
+    }
+
     return { ...building, lotUniqueId };
 }
 
@@ -236,6 +283,14 @@ router.get('/immeubles', permissions.canRead('biens'), tenantGuard, async (req: 
                 b.mode_location as "modeLocation", b.publie,
                 b.photos_publiques as "photosPubliques", b.video_publique as "videoPublique",
                 MAX(CASE WHEN l.est_immeuble_entier THEN l.id END) as "lotUniqueId",
+                -- Caractéristiques de l'immeuble entier (lot technique) : pré-remplissent son formulaire.
+                (SELECT json_build_object(
+                        'loyer', lu.loyer_mensuel, 'superficie', lu.surface, 'nbPieces', lu.nb_pieces,
+                        'nbChambres', lu.nb_chambres, 'nbSallesBain', lu.nb_salles_bain,
+                        'equipements', lu.equipements, 'details', lu.details_supplementaires)
+                   FROM lots lu
+                  WHERE lu.building_id = b.id AND lu.est_immeuble_entier AND lu.deleted_at IS NULL
+                  LIMIT 1) as "locationEntier",
                 o.name as owner_name, o.first_name as owner_first_name, o.type as owner_type,
                 g.nom as gestionnaire_name,
                 COUNT(l.id) as nb_lots,
@@ -280,6 +335,7 @@ router.get('/immeubles', permissions.canRead('biens'), tenantGuard, async (req: 
                 photosPubliques: toStringArray(immeuble.photosPubliques),
                 videoPublique: immeuble.videoPublique === true,
                 lotUniqueId: immeuble.lotUniqueId ?? null,
+                locationEntier: formatLocationEntier(immeuble.locationEntier),
                 nbLots: totalLots,
                 // Nouveau champ : lots réellement créés (hors corbeille). `nbLots`
                 // (capacité déclarée, repli sur les lots créés) reste inchangé pour le web.

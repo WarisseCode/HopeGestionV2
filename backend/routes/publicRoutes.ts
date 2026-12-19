@@ -5,7 +5,7 @@ import rateLimit from 'express-rate-limit';
 import pool from '../db/database';
 import { getMaintenanceStatus, emergencyDisableMaintenance } from '../middleware/maintenanceMiddleware';
 import { lotEquipementLabels } from '../utils/lotEquipements';
-import { sanitizePhotosPubliques, toStringArray } from '../utils/immeubleMode';
+import { sanitizePhotosPubliques, toStringArray, detailLabels } from '../utils/immeubleMode';
 
 const router = Router();
 
@@ -42,6 +42,7 @@ router.get('/lots', async (req: Request, res: Response) => {
                 l.nb_chambres,
                 l.nb_salles_bain,
                 l.equipements,
+                l.details_supplementaires,
                 l.etage,
                 l.statut,
                 l.photos,
@@ -79,6 +80,7 @@ router.get('/lots', async (req: Request, res: Response) => {
                 l.nb_chambres,
                 l.nb_salles_bain,
                 l.equipements,
+                l.details_supplementaires,
                 'entier' as etage,
                 l.statut,
                 b.photos,
@@ -125,8 +127,9 @@ router.get('/lots', async (req: Request, res: Response) => {
 
             // Équipements : uniquement ceux cochés par le gestionnaire (lots.equipements).
             // Ils étaient auparavant déduits du type de bien, donc affichés sans être vrais.
-            // Un immeuble entier n'a pas d'équipements propres : liste vide.
-            const amenities = lotEquipementLabels(item.equipements);
+            // Immeuble entier : ceux de son lot technique, saisis dans le formulaire de l'immeuble.
+            // + détails libres ajoutés par le gestionnaire (« Garage : 2 places »), migration 071.
+            const amenities = [...lotEquipementLabels(item.equipements), ...detailLabels(item.details_supplementaires)];
 
             return {
                 id: item.id,
@@ -269,6 +272,7 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
                 l.nb_chambres,
                 l.nb_salles_bain,
                 l.equipements,
+                l.details_supplementaires,
                 l.etage,
                 l.statut,
                 l.photos,
@@ -320,7 +324,7 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
             pieces: lot.nb_pieces || 0,
             chambres: lot.nb_chambres ?? null,
             sallesBain: lot.nb_salles_bain ?? null,
-            amenities: lotEquipementLabels(lot.equipements),
+            amenities: [...lotEquipementLabels(lot.equipements), ...detailLabels(lot.details_supplementaires)],
             ville: lot.ville || '',
             quartier: lot.quartier || '',
             adresse: lot.immeuble_adresse || '',

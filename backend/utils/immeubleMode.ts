@@ -39,3 +39,54 @@ export const sanitizePhotosPubliques = (selected: unknown, photos: unknown): str
     const wanted = new Set(toStringArray(selected));
     return [...new Set(toStringArray(photos))].filter(url => wanted.has(url));
 };
+
+// ── Détails libres d'un bien (migration 071, colonne lots.details_supplementaires) ──
+// Ajoutés par le gestionnaire avec le bouton « + Ajouter un détail » : un nom
+// (« Garage », « Entretien ») et une valeur facultative (« 2 places », « inclus »).
+
+export const DETAIL_LABEL_MAX = 60;
+export const DETAIL_VALEUR_MAX = 120;
+export const DETAILS_MAX = 20;
+
+export interface DetailSupplementaire { label: string; valeur?: string }
+
+/** Un détail reçu du client est-il bien formé (nom non vide, longueurs bornées) ? */
+export const isDetailSupplementaire = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const { label, valeur } = value as Record<string, unknown>;
+    if (typeof label !== 'string') return false;
+    const nom = label.trim();
+    if (!nom || nom.length > DETAIL_LABEL_MAX) return false;
+    return valeur === undefined || valeur === null
+        || (typeof valeur === 'string' && valeur.trim().length <= DETAIL_VALEUR_MAX);
+};
+
+/**
+ * Détails nettoyés pour l'enregistrement ou l'affichage : espaces retirés, lignes vides
+ * ou invalides ignorées, doublons de nom (sans tenir compte de la casse) supprimés.
+ * Accepte aussi la valeur brute d'une colonne JSONB (déjà lue, ou sérialisée).
+ */
+export const normalizeDetails = (value: unknown): DetailSupplementaire[] => {
+    let v = value;
+    if (typeof v === 'string') {
+        try { v = JSON.parse(v); } catch { return []; }
+    }
+    if (!Array.isArray(v)) return [];
+    const vus = new Set<string>();
+    const out: DetailSupplementaire[] = [];
+    for (const item of v) {
+        if (!isDetailSupplementaire(item)) continue;
+        const label = String((item as any).label).trim();
+        const cle = label.toLocaleLowerCase('fr');
+        if (vus.has(cle)) continue;
+        vus.add(cle);
+        const valeur = typeof (item as any).valeur === 'string' ? (item as any).valeur.trim() : '';
+        out.push(valeur ? { label, valeur } : { label });
+        if (out.length >= DETAILS_MAX) break;
+    }
+    return out;
+};
+
+/** « Garage : 2 places », ou « Entretien » sans valeur : libellé affiché sur la page publique. */
+export const detailLabels = (value: unknown): string[] =>
+    normalizeDetails(value).map(d => (d.valeur ? `${d.label} : ${d.valeur}` : d.label));

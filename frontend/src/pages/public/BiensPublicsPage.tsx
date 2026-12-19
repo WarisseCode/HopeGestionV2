@@ -71,7 +71,9 @@ const BiensPublicsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedType, setSelectedType] = useState<string>('');
   const [selectedCity, setSelectedCity] = useState<string>('');
-  const [priceRange, setPriceRange] = useState<[number, number]>([0, 1000000]);
+  // priceRange[1] = 0 : aucun plafond (« Tous les prix »). Avant, « Tous les prix » valait
+  // 1 000 000 FCFA et cachait les biens plus chers, dont les immeubles loués en entier.
+  const [priceRange, setPriceRange] = useState<[number, number]>([0, 0]);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [showFilters, setShowFilters] = useState(false);
@@ -194,7 +196,7 @@ const BiensPublicsPage: React.FC = () => {
     const filtered = properties.filter(p => {
       if (selectedType && p.type !== selectedType) return false;
       if (selectedCity && p.ville !== selectedCity) return false;
-      if (p.loyer < priceRange[0] || p.loyer > priceRange[1]) return false;
+      if (Number(p.loyer) < priceRange[0] || (priceRange[1] > 0 && Number(p.loyer) > priceRange[1])) return false;
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
         const matchesSearch = p.titre.toLowerCase().includes(query) || 
@@ -235,7 +237,7 @@ const BiensPublicsPage: React.FC = () => {
   const clearFilters = () => {
     setSelectedType('');
     setSelectedCity('');
-    setPriceRange([0, 1000000]);
+    setPriceRange([0, 0]);
     setSearchQuery('');
     setMaxDistance(0);
   };
@@ -334,11 +336,12 @@ const BiensPublicsPage: React.FC = () => {
                     value={priceRange[1]}
                     onChange={(e) => setPriceRange([0, parseInt(e.target.value)])}
                   >
-                    <option value={1000000}>Tous les prix</option>
+                    <option value={0}>Tous les prix</option>
                     <option value={100000}>Jusqu'à 100.000 FCFA</option>
                     <option value={200000}>Jusqu'à 200.000 FCFA</option>
                     <option value={300000}>Jusqu'à 300.000 FCFA</option>
                     <option value={500000}>Jusqu'à 500.000 FCFA</option>
+                    <option value={1000000}>Jusqu'à 1.000.000 FCFA</option>
                   </select>
                 </div>
 
