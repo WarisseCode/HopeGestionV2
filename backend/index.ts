@@ -45,6 +45,7 @@ console.log('✅ JWT_SECRET validation passed');
 import { seedSuperAdmin } from './scripts/seedAdmin';
 import { runMigrations } from './scripts/runMigrations';
 import { ensureEmergencyToken } from './middleware/maintenanceMiddleware';
+import { externalizeInlineImages } from './utils/inlineImages';
 
 pool.connect()
     .then(async client => {
@@ -54,6 +55,9 @@ pool.connect()
         await seedSuperAdmin();
         await ensureEmergencyToken();
         startServer();
+        // Après le démarrage, sans le retarder : photos encore stockées en base64 → fichiers
+        // (T-129, voir utils/inlineImages.ts). Sans effet une fois la conversion faite.
+        externalizeInlineImages(pool).catch(err => console.error('[inlineImages]', err));
     })
     .catch(err => {
         console.error('❌ Impossible de se connecter à PostgreSQL:', err.message);

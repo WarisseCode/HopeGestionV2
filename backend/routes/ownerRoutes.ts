@@ -1,5 +1,7 @@
 ﻿// backend/routes/ownerRoutes.ts
 import { Router, Response } from 'express';
+// Photos reçues en base64 → fichiers avant enregistrement (T-129)
+import { inlineImagesToFiles } from '../utils/inlineImages';
 import { body, param } from 'express-validator';
 import { protect, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { checkOwnerAccess } from '../middleware/ownerIsolation';
@@ -111,7 +113,7 @@ router.get('/:id', protect, checkOwnerAccess, async (req: AuthenticatedRequest, 
 });
 
 // POST /api/owners - Créer un nouveau propriétaire
-router.post('/', protect, checkAgencyLimit, validate(ownerCreateRules), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/', protect, checkAgencyLimit, validate(ownerCreateRules), inlineImagesToFiles(['photo'], 'avatars'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const {
             type, name, first_name, phone, phone_secondary, email,
@@ -175,7 +177,7 @@ router.post('/', protect, checkAgencyLimit, validate(ownerCreateRules), async (r
 });
 
 // PUT /api/owners/:id - Modifier un propriétaire
-router.put('/:id', protect, validate(ownerUpdateRules), checkOwnerAccess, async (req: AuthenticatedRequest, res: Response) => {
+router.put('/:id', protect, validate(ownerUpdateRules), checkOwnerAccess, inlineImagesToFiles(['photo'], 'avatars'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const ownerId = req.params.id;
         const {

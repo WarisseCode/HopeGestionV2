@@ -1,5 +1,7 @@
 // backend/routes/compteRoutes.ts
 import { Router, Response } from 'express';
+// Photos reçues en base64 → fichiers avant enregistrement (T-129)
+import { inlineImagesToFiles } from '../utils/inlineImages';
 import { body, param } from 'express-validator';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import db from '../db/database';
@@ -235,7 +237,7 @@ router.get('/autorisations', async (req: AuthenticatedRequest, res: Response) =>
 });
 
 // POST /api/compte/proprietaires : Créer ou mettre à jour un propriétaire
-router.post('/proprietaires', validate(ownerCreateRules), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/proprietaires', validate(ownerCreateRules), inlineImagesToFiles(['photo', 'photo_url'], 'avatars'), async (req: AuthenticatedRequest, res: Response) => {
     // Autoriser Admin, Gestionnaire ET Propriétaire à créer
     if (!['admin', 'gestionnaire', 'manager', 'proprietaire'].includes(req.userRole || '')) {
         return res.status(403).json({ message: 'Accès refusé.' });
@@ -335,7 +337,7 @@ router.post('/proprietaires', validate(ownerCreateRules), async (req: Authentica
 });
 
 // PUT /api/compte/proprietaires/:id : Modifier un propriétaire
-router.put('/proprietaires/:id', validate(ownerUpdateRules), async (req: AuthenticatedRequest, res: Response) => {
+router.put('/proprietaires/:id', validate(ownerUpdateRules), inlineImagesToFiles(['photo', 'photo_url'], 'avatars'), async (req: AuthenticatedRequest, res: Response) => {
     // Autoriser Admin, Gestionnaire ET Propriétaire à modifier (si c'est le sien)
     if (!['admin', 'gestionnaire', 'manager', 'proprietaire'].includes(req.userRole || '')) {
         return res.status(403).json({ message: 'Accès refusé.' });
@@ -451,7 +453,7 @@ const SAVED_USER_COLUMNS =
     'id, nom, telephone, email, role, user_type, photo_url, statut, created_by, created_at, updated_at';
 
 // POST /api/compte/utilisateurs : Créer ou mettre à jour un utilisateur
-router.post('/utilisateurs', validate(userSaveRules), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/utilisateurs', validate(userSaveRules), inlineImagesToFiles(['photo'], 'avatars'), async (req: AuthenticatedRequest, res: Response) => {
     if (!USER_MANAGER_ROLES.includes(req.userRole || '')) {
         return res.status(403).json({ message: 'Accès refusé.' });
     }

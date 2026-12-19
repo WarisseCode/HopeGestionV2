@@ -2264,3 +2264,48 @@ Mis à jour automatiquement après chaque tâche.
     - **Photos des listes.** Elles sont chargées en taille réelle (jusqu'à 1 600 px) au lieu de vignettes.
     - **Mesure en production.** Elle reste nécessaire pour vérifier la part du réseau et du VPS : une capture de l'onglet Réseau du navigateur à l'ouverture de Biens.
 - **Remplace / modifie** : — (complète T-098, T-099 et T-100)
+
+### T-129 : Photos des propriétaires stockées en base64 : conversion en fichiers (liste de 6,5 Mo → 2 Ko)
+- **Date** : 2026-12-19
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** :
+  - **Constat en production.** L'onglet Réseau, capturé par l'utilisateur après T-128, montre `/api/compte/proprietaires` à 197 Ko compressés et 3,05 s ; les autres appels pèsent environ 1 Ko et répondent en 250 ms. L'ETag indique 6,5 Mo de données. La requête SQL lancée par l'utilisateur sur le VPS confirme la cause : `owners.photo` contient des images PNG en base64 de 0,6 à 2,6 Mo chacune.
+  - **Impact.** Ces images étaient renvoyées à chaque ouverture des pages Biens, Propriétaires et Baux, et à chaque appel `/owners` de l'application mobile.
+  - **Correction.**
+    - Au démarrage du serveur, chaque image base64 trouvée en base est écrite en fichier dans `uploads/`, et la colonne ne garde que son lien.
+    - Les routes d'enregistrement des propriétaires et des utilisateurs convertissent de la même façon une image reçue en base64.
+- **Fichiers touchés** :
+  - `backend/utils/inlineImages.ts` (nouveau) : `writeInlineImage`, `persistInlineImage`, `externalizeInlineImages`, middleware `inlineImagesToFiles`.
+  - `backend/index.ts` : conversion lancée après `startServer()`, sans retarder le démarrage.
+  - `backend/routes/compteRoutes.ts` : POST et PUT `/proprietaires`, POST `/utilisateurs`.
+  - `backend/routes/ownerRoutes.ts` : POST et PUT `/owners`.
+  - `backend/tests/utils/inlineImages.test.ts` (nouveau, 11 tests).
+- **Décisions & justifications** :
+  - **Fichiers plutôt que suppression.** Les avatars restent affichés. Le lien est le format qu'attendent déjà le web (`photo_url || photo`) et le mobile (`Image.network(resolveFileUrl(photo))`), qui n'affichait donc pas ces images base64.
+  - **Pas une migration SQL.** Le gestionnaire de migrations n'exécute que du SQL, et il faut écrire des fichiers. La conversion est idempotente : elle ne vise que les valeurs qui commencent par `data:image/`. Une fois faite, il ne reste qu'une requête légère par colonne à chaque démarrage.
+  - **Écriture sûre.**
+    - La mise à jour porte la condition `AND colonne = ancienne valeur` : une modification faite entre-temps n'est pas écrasée.
+    - Le fichier est nommé d'après son contenu (SHA-256) : une conversion relancée réécrit le même fichier.
+    - En cas d'erreur, un message est journalisé et la valeur d'origine reste en place.
+  - **Formats acceptés** : png, jpeg, webp, gif. Le SVG est exclu (risque de script) ; un contenu illisible est ignoré.
+  - **Dossiers.** Les photos de personnes vont dans `avatars/` (privé, lien signé comme les envois actuels), les pièces d'identité dans `documents/`, et la photo d'un immeuble dans `properties/` (public).
+  - **Clients non refusés.** Aucun client (web, mobile, ancienne version) n'est rejeté : la conversion se fait côté serveur.
+  - **Même dossier que les envois.** Le chemin `uploads/` est le même que celui de la route d'envoi en stockage local, en source comme une fois compilé.
+- **Problèmes rencontrés** :
+  - **Schéma local différent.** Dans la base locale, `owners.photo` est un `varchar(255)`, alors que la production contient des valeurs de 2,6 Mo : les schémas divergent. La colonne locale a été élargie pour l'essai.
+  - **Mesure en local**, avec 4 propriétaires portant chacun une photo base64 de 1,9 Mo :
+
+    | | Avant | Après |
+    |---|---|---|
+    | `/compte/proprietaires` | 7,8 Mo | 1,9 Ko |
+
+  - **Vérifications.**
+    - Fichier servi identique octet par octet à l'image d'origine.
+    - Nouvel enregistrement en base64 stocké sous forme de lien de 53 caractères.
+    - Un redémarrage ne refait aucune conversion.
+    - Les 6 avatars s'affichent sur la page Propriétaires.
+    - Jest : 634 sur 634 ; `tsc` backend OK.
+  - **Faux échec dans l'essai navigateur.** Les avatars n'apparaissaient pas d'abord, parce que le serveur de test ne relayait pas `/uploads` vers l'API ; nginx le fait en production (même domaine). Le relais a été ajouté au serveur de test.
+  - **À noter.** Les photos ne sont plus dans la base mais dans `backend/uploads/avatars/`. Les sauvegardes doivent couvrir ce dossier (cf. audit, F2).
+- **Remplace / modifie** : — (suite de T-128 : cause principale de la lenteur en production)
