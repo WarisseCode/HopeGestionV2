@@ -135,7 +135,11 @@ const allowedOrigins = [
     process.env.FRONTEND_URL || 'http://localhost:5173',
     'https://hope-gestion-frontend.vercel.app',
     'https://hopegestion.com',
-    'https://www.hopegestion.com'
+    'https://www.hopegestion.com',
+    // Sous-domaine du panel admin (vide tant que ADMIN_HOST n'est pas défini). Même si le site
+    // appelle l'API sur son propre domaine, le navigateur joint un en-tête Origin aux POST :
+    // sans cette entrée, la connexion de l'équipe serait refusée par CORS.
+    ...(process.env.ADMIN_HOST ? [`https://${process.env.ADMIN_HOST.trim().toLowerCase()}`] : []),
 ];
 
 const corsMiddleware = cors({
@@ -358,11 +362,13 @@ app.get('/api/profil', protect, async (req: AuthenticatedRequest, res: Response)
 });
 
 import adminRoutes, { acceptAdminInvite, checkAdminInvite } from './routes/adminRoutes';
-app.use('/api/admin', protect, adminRoutes);
+import { adminHostOnly } from './utils/adminHost';
+// adminHostOnly : si ADMIN_HOST est défini, ces routes sont introuvables (404) hors du sous-domaine admin.
+app.use('/api/admin', adminHostOnly, protect, adminRoutes);
 
 // Public routes for admin invitation (no auth required)
-app.get('/api/admin-invite/check', checkAdminInvite);
-app.post('/api/admin-invite/accept', acceptAdminInvite);
+app.get('/api/admin-invite/check', adminHostOnly, checkAdminInvite);
+app.post('/api/admin-invite/accept', adminHostOnly, acceptAdminInvite);
 
 
 // ========================================

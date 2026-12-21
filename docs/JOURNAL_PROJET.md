@@ -2363,3 +2363,22 @@ Mis à jour automatiquement après chaque tâche.
   - **Comptage fiabilisé.** Le total de la page Historique était calculé en réécrivant le texte de la requête avec une expression régulière ; le filtre ajouté l'aurait cassé. La clause WHERE est maintenant construite à part pour la liste et pour le total.
 - **Problèmes rencontrés** : un test a montré que le même tableau de paramètres était modifié après le comptage ; une copie est maintenant passée (sans effet en production, mais plus sûr).
 - **Remplace / modifie** : complète T-131 (rôle direction).
+
+### T-133 : Sous-domaine dédié au panel d'administration
+- **Date** : 2026-12-21
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Le panel (admin et direction) peut être servi sur un sous-domaine (`admin.hopegestion.com`) au lieu de `/admin`. L'API d'administration et l'invitation d'équipe ne répondent que sur cet hôte ; les comptes d'équipe ne se connectent que là, les autres comptes n'y entrent pas.
+- **Fichiers touchés** : `backend/utils/adminHost.ts` (nouveau), `backend/index.ts`, `backend/routes/authRoutes.ts`, `backend/routes/googleAuthRoutes.ts`, `backend/routes/adminRoutes.ts`, `backend/tests/routes/admin.host.test.ts` (13 tests), `frontend/src/utils/adminHost.ts` (nouveau), `frontend/src/App.tsx`, `frontend/src/config/api.ts`, `frontend/src/components/LoginForm.tsx`, `frontend/src/components/MaintenanceWrapper.tsx`, `frontend/src/pages/UserDashboardRedirect.tsx`, `nginx/hopegestion-admin.conf` (nouveau), `docs/SOUS_DOMAINE_ADMIN.md` (nouveau), `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Activation par variables** (`ADMIN_HOST` côté serveur, `VITE_ADMIN_URL` côté build) : absentes, le comportement actuel est inchangé. Le code peut être déployé avant que DNS, certificat et nginx soient prêts, sans risque de se verrouiller dehors.
+  - **Hôte lu dans l'en-tête `Host`**, jamais `req.hostname` : avec `trust proxy`, `X-Forwarded-Host` est falsifiable. Un test le vérifie.
+  - **Refus de connexion côté serveur** (403, sans cookie ni jeton) pour l'équipe sur le site public et pour les autres comptes sur l'hôte admin, y compris via Google : aucune session d'équipe n'existe sur le site public.
+  - **Sous-domaine = même build, même backend** : le vhost nginx sert les mêmes fichiers et relaie `/api` ; le frontend appelle sa propre origine sur l'hôte admin (pas de CORS entre origines, cookie de session propre au sous-domaine).
+  - Sur l'hôte admin : pas de Google ni d'inscription (aucune modification de la console Google), pages publiques renvoyées vers le panel, `noindex`.
+- **Problèmes rencontrés** :
+  - **Boucle de redirection** trouvée au test navigateur : `ProtectedRoute` renvoyait vers `/` quand on n'était pas connecté, et la barrière de l'hôte admin renvoyait `/` vers `/admin`. Sur l'hôte admin, la redirection va maintenant vers `/login`.
+  - **Test navigateur** (Playwright, hôtes `localhost` et `admin.localhost` simulés) : site public (`/admin`, `/invitation-equipe` introuvables, connexion admin refusée avec l'adresse du panel, gestionnaire normal) et sous-domaine (connexion, menu complet admin, menu réduit direction, utilisateur ordinaire refusé, pages marketing redirigées) conformes. Tests Jest : 687/687.
+  - **Reste à faire par l'utilisateur** : DNS, certificat, nginx, variables (voir `docs/SOUS_DOMAINE_ADMIN.md`). Il ne reste que le 2FA, mis en attente à la demande de l'utilisateur.
+- **Remplace / modifie** : complète T-130 à T-132 (étape 3, hors 2FA).
+

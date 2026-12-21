@@ -7,6 +7,7 @@ import { validate } from '../middleware/validate';
 import { invalidateMaintenanceCache, ensureEmergencyToken } from '../middleware/maintenanceMiddleware';
 import { logAdminAction } from '../utils/adminAudit';
 import { validatePassword } from '../utils/passwordUtils';
+import { adminPublicUrl } from '../utils/adminHost';
 import { authService } from '../services/AuthService';
 
 const router = Router();
@@ -1007,7 +1008,8 @@ router.post('/invite', adminOnly, validate(inviteRules), async (req: Authenticat
         });
 
         // In production, send email with invite link
-        const inviteLink = `${process.env.FRONTEND_URL || 'http://localhost:5174'}/invitation-equipe?code=${inviteCode}`;
+        // Avec le sous-domaine admin activé, la page d'invitation n'existe que là.
+        const inviteLink = `${adminPublicUrl() || process.env.FRONTEND_URL || 'http://localhost:5174'}/invitation-equipe?code=${inviteCode}`;
 
         res.json({
             message: 'Invitation créée avec succès.',

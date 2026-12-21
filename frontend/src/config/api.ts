@@ -1,4 +1,8 @@
-let apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+import { isAdminHost } from '../utils/adminHost';
+
+// Sur le sous-domaine admin, l'API est appelée sur ce même domaine (nginx y relaie /api) :
+// l'adresse absolue de production (hopegestion.com) viserait un autre domaine.
+let apiUrl = isAdminHost ? window.location.origin : (import.meta.env.VITE_API_URL || 'http://localhost:5000');
 
 // Render donne parfois juste le host (ex: backend.onrender.com) sans le protocole
 if (!apiUrl.startsWith('http')) {

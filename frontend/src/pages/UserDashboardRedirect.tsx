@@ -2,6 +2,7 @@
 import React from 'react';
 import { Navigate } from 'react-router-dom';
 import { useUser } from '../contexts/UserContext';
+import { adminSeparated, isAdminHost, ADMIN_URL } from '../utils/adminHost';
 
 const UserDashboardRedirect: React.FC = () => {
   const { user, loading } = useUser();
@@ -20,7 +21,17 @@ const UserDashboardRedirect: React.FC = () => {
 
   const isGuest = user.isGuest || user.role === 'guest';
 
-  if (user.role === 'admin' || user.role === 'direction') return <Navigate to="/admin" replace />;
+  if (user.role === 'admin' || user.role === 'direction') {
+    // Sous-domaine admin activé : une session d'équipe restée sur le site public (ouverte avant
+    // l'activation) est fermée ici, et la personne repart se connecter sur le panel.
+    if (adminSeparated && !isAdminHost) {
+      localStorage.removeItem('userToken');
+      localStorage.removeItem('userRole');
+      window.location.replace(`${ADMIN_URL}/login`);
+      return null;
+    }
+    return <Navigate to="/admin" replace />;
+  }
   // user_type 'admin' resté sur un compte dont le rôle a été retiré : pas d'accès au panel
   // (et surtout pas de boucle /dashboard → /admin → /dashboard).
   if (user.userType === 'admin') return <Navigate to="/dashboard/gestionnaire" replace />;

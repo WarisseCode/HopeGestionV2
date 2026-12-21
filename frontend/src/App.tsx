@@ -1,6 +1,7 @@
 // frontend/src/App.tsx
 import React, { Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { isAdminHost, showAdminArea } from './utils/adminHost';
 import { Toaster } from 'react-hot-toast';
 import { MotionConfig } from 'framer-motion';
 import { GoogleOAuthProvider } from '@react-oauth/google';
@@ -108,7 +109,9 @@ const ContentLoader: React.FC = () => (
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const token = getToken();
   if (!token) {
-    return <Navigate to="/" replace />;
+    // Sur le sous-domaine admin, « / » n'existe pas (la barrière renvoie vers /admin) : renvoyer
+    // vers « / » créerait une boucle infinie ; l'équipe non connectée va donc droit à /login.
+    return <Navigate to={isAdminHost ? '/login' : '/'} replace />;
   }
   return <CguGate>{children}</CguGate>;
 };
@@ -135,6 +138,17 @@ const SignupFormWithNavigation: React.FC = () => {
   );
 };
 
+// Sous-domaine admin : seules les pages de l'équipe y existent ; toute autre adresse
+// (accueil, pages marketing, inscription…) renvoie vers le panel.
+const ADMIN_HOST_PATHS = ['/admin', '/login', '/forgot-password', '/reset-password', '/invitation-equipe', '/maintenance'];
+const AdminHostGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { pathname } = useLocation();
+  if (isAdminHost && !ADMIN_HOST_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))) {
+    return <Navigate to="/admin" replace />;
+  }
+  return <>{children}</>;
+};
+
 const App: React.FC = () => {
   const handleLogout = () => {
     logoutUser();
@@ -150,6 +164,7 @@ const App: React.FC = () => {
         <CookieConsentBanner />
         <MaintenanceWrapper>
           <Suspense fallback={<PageLoader />}>
+            <AdminHostGate>
             <Routes>
             {/* Routes publiques */}
             <Route path="/" element={<HomePage />} />
@@ -160,7 +175,7 @@ const App: React.FC = () => {
             <Route path="/reset-password/:token" element={<ResetPassword />} />
             <Route path="/complete-profile" element={<CompleteProfile />} />
             <Route path="/accept-invite" element={<AcceptInvite />} />
-            <Route path="/invitation-equipe" element={<TeamInvite />} />
+            {showAdminArea && <Route path="/invitation-equipe" element={<TeamInvite />} />}
             <Route path="/invitation/:token" element={<InvitationPage />} />
 
             {/* Pages marketing publiques */}
@@ -182,7 +197,8 @@ const App: React.FC = () => {
             {/* Public Reservation */}
             <Route path="/reserver/:lotId" element={<PublicReservation />} />
 
-            {/* Routes protégées - ADMIN */}
+            {/* Routes protégées - ADMIN (absentes du site public quand le sous-domaine admin est activé) */}
+            {showAdminArea && (
             <Route
               path="/admin/*"
               element={
@@ -208,6 +224,7 @@ const App: React.FC = () => {
                 </ProtectedRoute>
               }
             />
+            )}
 
             {/* Routes protégées - DASHBOARD */}
             <Route
@@ -272,6 +289,7 @@ const App: React.FC = () => {
             {/* Page 404 */}
             <Route path="*" element={<NotFound />} />
           </Routes>
+            </AdminHostGate>
         </Suspense>
         </MaintenanceWrapper>
       </Router>
