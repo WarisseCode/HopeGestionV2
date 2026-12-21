@@ -2309,3 +2309,23 @@ Mis à jour automatiquement après chaque tâche.
   - **Faux échec dans l'essai navigateur.** Les avatars n'apparaissaient pas d'abord, parce que le serveur de test ne relayait pas `/uploads` vers l'API ; nginx le fait en production (même domaine). Le relais a été ajouté au serveur de test.
   - **À noter.** Les photos ne sont plus dans la base mais dans `backend/uploads/avatars/`. Les sauvegardes doivent couvrir ce dossier (cf. audit, F2).
 - **Remplace / modifie** : — (suite de T-128 : cause principale de la lenteur en production)
+
+### T-130 : Panel admin — traçabilité et garde-fous (étape 1)
+- **Date** : 2026-12-21
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Avant, seule la mise en maintenance laissait une trace dans le journal ; promouvoir, suspendre, supprimer un compte, attribuer ou annuler un abonnement, modifier la configuration ou inviter un admin n'étaient pas tracés. Chaque écriture du panel est maintenant journalisée (acteur, valeurs avant/après, IP, navigateur) et l'API refuse les actions dangereuses.
+- **Fichiers touchés** : `backend/utils/adminAudit.ts` (nouveau), `backend/routes/adminRoutes.ts`, `backend/tests/routes/admin.audit.test.ts` (nouveau, 14 tests), `frontend/src/pages/admin/AdminUsers.tsx`, `frontend/src/pages/admin/AdminAuditLogs.tsx`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Écriture attendue, jamais bloquante.** Le journal est écrit avant la réponse « succès » (pas d'action sans trace), mais une panne du journal ne fait pas échouer l'action. Les suppressions sont tracées AVANT le `DELETE`, puisque la ligne disparaît.
+  - **Garde-fous côté serveur.**
+    - Pas de suspension ou suppression de son propre compte, ni de rétrogradation de soi-même.
+    - Jamais de retrait du dernier admin actif (suspension, suppression, changement de rôle).
+    - Un compte admin ne se supprime pas directement : il faut d'abord le rétrograder.
+    - La suppression exige l'email exact du compte (`confirmEmail`), saisi dans l'interface via une boîte de dialogue.
+    - Les refus sont aussi tracés (`ADMIN_ACTION_BLOCKED`).
+  - **`reset_password` rendu réel.** Il annonçait « email envoyé » sans rien envoyer ; il appelle maintenant le flux « mot de passe oublié » (jeton à usage unique de 15 min envoyé à l'utilisateur, l'admin ne voit jamais le mot de passe).
+  - **Secrets exclus.** Les champs de type mot de passe, jeton ou code sont masqués ; le code d'invitation n'est jamais journalisé.
+  - **Journal lisible.** Libellés français ajoutés et résumé « champ : avant → après » dans la page Audit Logs.
+- **Problèmes rencontrés** : l'action `reset_password` n'était reliée à aucun bouton de l'interface actuelle ; elle est corrigée côté API pour la suite (rôle « direction »). Les tests simulaient à tort une lecture d'email dans `protect` (le jeton le contient déjà) ; corrigé.
+- **Remplace / modifie** : — (étape 1 du chantier panel admin ; étapes 2 « rôle direction » et 3 « 2FA + sous-domaine » à venir)

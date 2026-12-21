@@ -5,6 +5,8 @@ import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import pool from '../db/database'; // Fix circular dependency
 import { validate } from '../middleware/validate';
 import { invalidateMaintenanceCache, ensureEmergencyToken } from '../middleware/maintenanceMiddleware';
+import { logAdminAction } from '../utils/adminAudit';
+import { authService } from '../services/AuthService';
 
 const router = Router();
 
@@ -13,6 +15,7 @@ const userActionRules = [
     adminIdParam,
     body('action').notEmpty().withMessage('Action requise').bail().isString().isLength({ max: 50 }).withMessage('Action invalide'),
     body('value').optional({ nullable: true }).isString().isLength({ max: 100 }).withMessage('Valeur invalide'),
+    body('confirmEmail').optional({ nullable: true }).isString().isLength({ max: 255 }).withMessage('Confirmation invalide'),
 ];
 const assignSubRules = [
     body('userId').notEmpty().withMessage('userId est obligatoire').bail().isInt({ min: 1 }).withMessage('userId invalide'),
@@ -342,50 +345,128 @@ router.get('/users/:id', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 // Admin Actions on Users
+//
+// POURQUOI ces garde-fous côté serveur : l'interface cache déjà certains boutons, mais un
+// appel direct à l'API (ou un onglet périmé) les contournerait. Sans eux, un admin pouvait
+// se supprimer / se rétrograder lui-même, ou retirer le DERNIER admin actif et verrouiller
+// toute la plateforme. Chaque action est tracée (avant/après, IP) — refus compris.
+const ADMIN_ACTION_AUDIT: Record<string, string> = {
+    promote: 'ADMIN_USER_PROMOTED',
+    suspend: 'ADMIN_USER_SUSPENDED',
+    reactivate: 'ADMIN_USER_REACTIVATED',
+    delete: 'ADMIN_USER_DELETED',
+    verify: 'ADMIN_USER_VERIFIED',
+    unverify: 'ADMIN_USER_UNVERIFIED',
+    change_role: 'ADMIN_ROLE_CHANGED',
+    reset_password: 'ADMIN_PASSWORD_RESET_SENT',
+};
+
 router.post('/users/:id/action', validate(userActionRules), async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
-    const { action, value } = req.body;
+    const { action, value, confirmEmail } = req.body;
 
     try {
+        if (!Object.prototype.hasOwnProperty.call(ADMIN_ACTION_AUDIT, action)) {
+            return res.status(400).json({ message: 'Action non reconnue.' });
+        }
+
+        // État AVANT : sert à la fois aux garde-fous et au journal.
+        const targetRes = await pool.query(
+            'SELECT id, nom, email, role, statut, is_verified FROM users WHERE id = $1', [id]);
+        if (targetRes.rows.length === 0) {
+            return res.status(404).json({ message: 'Utilisateur introuvable.' });
+        }
+        const target = targetRes.rows[0];
+        const snapshot = { nom: target.nom, email: target.email, role: target.role, statut: target.statut, is_verified: target.is_verified };
+        const isSelf = Number(id) === Number(req.userId);
+
+        // Refus tracé : on garde la preuve d'une tentative bloquée.
+        const refuse = async (status: number, message: string, reason: string) => {
+            await logAdminAction(req, {
+                action: 'ADMIN_ACTION_BLOCKED', entityType: 'user', entityId: id,
+                before: snapshot, details: { attempted: action, value: value ?? null, reason },
+            });
+            return res.status(status).json({ message });
+        };
+
+        // 1. Pas d'action destructrice sur soi-même.
+        const selfForbidden = ['suspend', 'delete'];
+        if (isSelf && (selfForbidden.includes(action) || (action === 'change_role' && value !== 'admin'))) {
+            return refuse(403, 'Vous ne pouvez pas effectuer cette action sur votre propre compte.', 'self_action');
+        }
+
+        // 2. Ne jamais retirer le dernier administrateur actif.
+        const removesAdmin = target.role === 'admin' && (
+            action === 'suspend' || action === 'delete' || (action === 'change_role' && value !== 'admin'));
+        if (removesAdmin) {
+            const others = await pool.query(
+                "SELECT COUNT(*)::int AS n FROM users WHERE role = 'admin' AND statut = 'actif' AND id <> $1", [id]);
+            if (others.rows[0].n === 0) {
+                return refuse(409, 'Action impossible : c\'est le dernier administrateur actif de la plateforme.', 'last_admin');
+            }
+        }
+
+        // 3. Suppression définitive : jamais sur un admin (le rétrograder d'abord, deux étapes
+        //    volontaires) et seulement si l'email exact est retapé (confirmation côté serveur).
+        if (action === 'delete') {
+            if (target.role === 'admin') {
+                return refuse(400, 'Rétrogradez d\'abord ce compte (changer le rôle) avant de le supprimer.', 'delete_admin');
+            }
+            if (String(confirmEmail || '').trim().toLowerCase() !== String(target.email || '').toLowerCase()) {
+                return refuse(400, 'Confirmation invalide : retapez l\'email exact du compte à supprimer.', 'bad_confirmation');
+            }
+        }
+
+        let message = '';
+        let after: Record<string, any> | null = null;
+
         if (action === 'promote') {
             await pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [id]);
-            res.json({ message: 'Utilisateur promu Admin avec succès.' });
-        } 
-        else if (action === 'suspend') {
+            after = { ...snapshot, role: 'admin' };
+            message = 'Utilisateur promu Admin avec succès.';
+        } else if (action === 'suspend') {
             await pool.query("UPDATE users SET statut = 'inactif' WHERE id = $1", [id]);
-            res.json({ message: 'Compte utilisateur suspendu.' });
-        }
-        else if (action === 'reactivate') {
+            after = { ...snapshot, statut: 'inactif' };
+            message = 'Compte utilisateur suspendu.';
+        } else if (action === 'reactivate') {
             await pool.query("UPDATE users SET statut = 'actif' WHERE id = $1", [id]);
-            res.json({ message: 'Compte utilisateur réactivé.' });
-        }
-        else if (action === 'delete') {
-            await pool.query("DELETE FROM users WHERE id = $1", [id]);
-            res.json({ message: 'Utilisateur supprimé définitivement.' });
-        }
-        else if (action === 'verify') {
-            await pool.query("UPDATE users SET is_verified = true WHERE id = $1", [id]);
-            res.json({ message: 'Compte vérifié manuellement.' });
-        }
-        else if (action === 'unverify') {
-            await pool.query("UPDATE users SET is_verified = false WHERE id = $1", [id]);
-            res.json({ message: 'Vérification du compte révoquée.' });
-        }
-        else if (action === 'change_role') {
+            after = { ...snapshot, statut: 'actif' };
+            message = 'Compte utilisateur réactivé.';
+        } else if (action === 'delete') {
+            // Journal AVANT la suppression : la ligne disparaît, la trace doit rester.
+            await logAdminAction(req, { action: 'ADMIN_USER_DELETED', entityType: 'user', entityId: id, before: snapshot, after: null });
+            await pool.query('DELETE FROM users WHERE id = $1', [id]);
+            return res.json({ message: 'Utilisateur supprimé définitivement.' });
+        } else if (action === 'verify') {
+            await pool.query('UPDATE users SET is_verified = true WHERE id = $1', [id]);
+            after = { ...snapshot, is_verified: true };
+            message = 'Compte vérifié manuellement.';
+        } else if (action === 'unverify') {
+            await pool.query('UPDATE users SET is_verified = false WHERE id = $1', [id]);
+            after = { ...snapshot, is_verified: false };
+            message = 'Vérification du compte révoquée.';
+        } else if (action === 'change_role') {
             if (!value) return res.status(400).json({ message: 'Nouveau rôle requis.' });
             const allowedRoles = ['admin', 'gestionnaire', 'manager', 'comptable', 'viewer', 'agent_recouvreur'];
             if (!allowedRoles.includes(value)) {
                 return res.status(400).json({ message: `Rôle invalide. Valeurs acceptées: ${allowedRoles.join(', ')}` });
             }
-            await pool.query("UPDATE users SET role = $1 WHERE id = $2", [value, id]);
-            res.json({ message: `Rôle changé en "${value}".` });
+            await pool.query('UPDATE users SET role = $1 WHERE id = $2', [value, id]);
+            after = { ...snapshot, role: value };
+            message = `Rôle changé en "${value}".`;
+        } else if (action === 'reset_password') {
+            // Était un faux (message « email envoyé » sans rien envoyer). On réutilise le vrai
+            // flux « mot de passe oublié » : jeton à usage unique de 15 min envoyé à l'utilisateur
+            // lui-même — l'admin ne voit ni ne choisit jamais le mot de passe.
+            await authService.forgotPassword(target.email, req.ip || 'unknown', (req.headers['user-agent'] as string) || 'unknown');
+            message = 'Un email de réinitialisation a été envoyé à l\'utilisateur.';
         }
-        else if (action === 'reset_password') {
-            res.json({ message: 'Processus de réinitialisation déclenché (email envoyé).' });
-        }
-        else {
-            res.status(400).json({ message: 'Action non reconnue.' });
-        }
+
+        await logAdminAction(req, {
+            action: ADMIN_ACTION_AUDIT[action] as string, entityType: 'user', entityId: id,
+            before: snapshot, after, details: { target: target.email },
+        });
+        res.json({ message });
     } catch (error: any) {
         console.error(`Error performing action ${action} on user ${id}:`, error);
         res.status(500).json({ message: 'Erreur lors de l\'exécution de l\'action.' });
@@ -598,6 +679,14 @@ router.post('/subscriptions/assign', validate(assignSubRules), async (req: Authe
         const durationMonths: number = plan.duration_months || 1;
         const endDate: Date | null = plan.price === 0 ? null : new Date(Date.now() + durationMonths * 30 * 24 * 60 * 60 * 1000);
 
+        const targetUser = await pool.query('SELECT id, nom, email, current_plan_id FROM users WHERE id = $1', [userId]);
+        if (targetUser.rows.length === 0) {
+            return res.status(404).json({ message: 'Utilisateur introuvable.' });
+        }
+        const prevSub = await pool.query(
+            `SELECT id, plan_id, status, end_date FROM subscriptions
+             WHERE user_id = $1 AND status IN ('active','pending_payment') ORDER BY created_at DESC LIMIT 1`, [userId]);
+
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
@@ -631,6 +720,13 @@ router.post('/subscriptions/assign', validate(assignSubRules), async (req: Authe
             client.release();
         }
 
+        await logAdminAction(req, {
+            action: 'ADMIN_SUBSCRIPTION_ASSIGNED', entityType: 'subscription', entityId: userId,
+            before: prevSub.rows[0] ? { plan_id: prevSub.rows[0].plan_id, status: prevSub.rows[0].status, end_date: prevSub.rows[0].end_date } : null,
+            after: { plan_id: planId, plan: plan.display_name, status: 'active', end_date: endDate },
+            details: { target: targetUser.rows[0].email },
+        });
+
         const expireLabel = endDate ? `Expire le ${endDate.toLocaleDateString('fr-FR')}.` : 'Sans expiration.';
         res.json({ message: `Plan "${plan.display_name}" attribué avec succès. ${expireLabel}` });
 
@@ -644,12 +740,20 @@ router.post('/subscriptions/assign', validate(assignSubRules), async (req: Authe
 router.post('/subscriptions/:id/cancel', validate([adminIdParam]), async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
     try {
+        const before = await pool.query('SELECT id, user_id, plan_id, status, end_date FROM subscriptions WHERE id = $1', [id]);
+        if (before.rows.length === 0) {
+            return res.status(404).json({ message: 'Abonnement introuvable.' });
+        }
         await pool.query(
             `UPDATE subscriptions
              SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW()
              WHERE id = $1`,
             [id]
         );
+        await logAdminAction(req, {
+            action: 'ADMIN_SUBSCRIPTION_CANCELLED', entityType: 'subscription', entityId: id,
+            before: before.rows[0], after: { ...before.rows[0], status: 'cancelled' },
+        });
         res.json({ message: 'Abonnement annulé.' });
     } catch (error: any) {
         res.status(500).json({ message: 'Erreur lors de l\'annulation.' });
@@ -784,6 +888,12 @@ router.put('/settings', validate(settingsRules), async (req: AuthenticatedReques
             )
         `);
 
+        // Valeurs actuelles des clés touchées, pour le journal avant/après.
+        const keys = Object.keys(settings);
+        const prev = await pool.query('SELECT key, value FROM admin_settings WHERE key = ANY($1)', [keys]);
+        const before: Record<string, any> = {};
+        prev.rows.forEach((r: any) => { before[r.key] = r.value; });
+
         // Upsert each setting
         for (const [key, value] of Object.entries(settings)) {
             await pool.query(`
@@ -792,6 +902,10 @@ router.put('/settings', validate(settingsRules), async (req: AuthenticatedReques
                 ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = NOW()
             `, [key, String(value)]);
         }
+
+        const after: Record<string, any> = {};
+        for (const [k, v] of Object.entries(settings)) after[k] = String(v);
+        await logAdminAction(req, { action: 'ADMIN_SETTINGS_UPDATED', entityType: 'settings', before, after });
 
         res.json({ message: 'Paramètres sauvegardés avec succès.' });
 
@@ -842,6 +956,12 @@ router.post('/invite', validate(inviteRules), async (req: AuthenticatedRequest, 
             [email, inviteCode, req.userId, expiresAt]
         );
 
+        // Le code d'invitation n'est JAMAIS journalisé (donne accès à un compte admin).
+        await logAdminAction(req, {
+            action: 'ADMIN_INVITE_CREATED', entityType: 'invitation', entityId: email,
+            after: { email, expires_at: expiresAt.toISOString() },
+        });
+
         // In production, send email with invite link
         const inviteLink = `${process.env.FRONTEND_URL || 'http://localhost:5174'}/admin/accept-invite?code=${inviteCode}`;
 
@@ -878,7 +998,11 @@ router.get('/invites', async (req: AuthenticatedRequest, res: Response) => {
 router.delete('/invites/:id', validate([adminIdParam]), async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
     try {
+        const before = await pool.query('SELECT id, email, expires_at, used_at FROM admin_invitations WHERE id = $1', [id]);
         await pool.query('DELETE FROM admin_invitations WHERE id = $1', [id]);
+        if (before.rows.length > 0) {
+            await logAdminAction(req, { action: 'ADMIN_INVITE_REVOKED', entityType: 'invitation', entityId: id, before: before.rows[0] });
+        }
         res.json({ message: 'Invitation révoquée.' });
     } catch (error: any) {
         res.status(500).json({ message: 'Erreur lors de la révocation.' });
@@ -930,6 +1054,12 @@ export async function acceptAdminInvite(req: any, res: Response) {
             'UPDATE admin_invitations SET used_at = NOW() WHERE id = $1',
             [invite.id]
         );
+
+        // Route publique : pas de req authentifié, on trace l'acteur = le nouvel admin.
+        await logAdminAction({ userId: userResult.rows[0].id, userRole: 'admin', user: { email }, ip: req.ip, headers: req.headers } as any, {
+            action: 'ADMIN_INVITE_ACCEPTED', entityType: 'user', entityId: userResult.rows[0].id,
+            after: { email, role: 'admin' }, details: { invitedBy: invite.invited_by },
+        });
 
         res.json({
             message: 'Compte Admin créé avec succès !',
@@ -1046,11 +1176,11 @@ router.put('/maintenance/toggle', validate(maintenanceRules), async (req: Authen
                 action = 'MAINTENANCE_SCHEDULE_CANCELLED';
                 details = 'Programmation de maintenance annulée';
             }
-            await pool.query(
-                `INSERT INTO audit_logs (action, module, entity_type, entity_id, user_name, details, ip_address)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                [action, 'system', 'maintenance_mode', null, req.user?.email || 'Admin', details, req.ip]
-            );
+            await logAdminAction(req, {
+                action, entityType: 'maintenance_mode',
+                after: { enabled: enabled ?? null, scheduledAt: scheduledAt ?? null, message: message ?? null },
+                details: { description: details },
+            });
         } catch (logError) {
             console.warn('Failed to log maintenance toggle:', logError);
         }
@@ -1084,6 +1214,7 @@ router.delete('/maintenance/schedule', async (req: AuthenticatedRequest, res: Re
             "UPDATE system_settings SET value = NULL, updated_at = NOW() WHERE key = 'maintenance_scheduled_at'"
         );
         invalidateMaintenanceCache();
+        await logAdminAction(req, { action: 'MAINTENANCE_SCHEDULE_CANCELLED', entityType: 'maintenance_mode' });
         res.json({ message: 'Programmation de maintenance annulée.' });
     } catch (error: any) {
         console.error('Error cancelling maintenance schedule:', error);

@@ -55,6 +55,22 @@ const ACTION_LABELS: Record<string, { label: string; badge: string }> = {
   'Suspend User':           { label: 'Suspension de compte',           badge: 'badge-warning' },
   'Verify User':            { label: 'Vérification de compte',         badge: 'badge-success' },
   'Change Role':            { label: 'Changement de rôle',             badge: 'badge-secondary' },
+  // Actions du panel admin (journal détaillé : qui, avant/après, IP)
+  ADMIN_USER_PROMOTED:      { label: 'Admin : utilisateur promu admin',      badge: 'badge-warning' },
+  ADMIN_USER_SUSPENDED:     { label: 'Admin : compte suspendu',              badge: 'badge-warning' },
+  ADMIN_USER_REACTIVATED:   { label: 'Admin : compte réactivé',              badge: 'badge-success' },
+  ADMIN_USER_DELETED:       { label: 'Admin : compte supprimé',              badge: 'badge-error' },
+  ADMIN_USER_VERIFIED:      { label: 'Admin : compte vérifié',               badge: 'badge-success' },
+  ADMIN_USER_UNVERIFIED:    { label: 'Admin : vérification retirée',         badge: 'badge-warning' },
+  ADMIN_ROLE_CHANGED:       { label: 'Admin : rôle modifié',                 badge: 'badge-secondary' },
+  ADMIN_PASSWORD_RESET_SENT:{ label: 'Admin : réinit. mot de passe envoyée', badge: 'badge-info' },
+  ADMIN_ACTION_BLOCKED:     { label: 'Admin : action refusée',               badge: 'badge-error' },
+  ADMIN_SUBSCRIPTION_ASSIGNED:  { label: 'Admin : abonnement attribué',      badge: 'badge-primary' },
+  ADMIN_SUBSCRIPTION_CANCELLED: { label: 'Admin : abonnement annulé',        badge: 'badge-warning' },
+  ADMIN_SETTINGS_UPDATED:   { label: 'Admin : configuration modifiée',       badge: 'badge-secondary' },
+  ADMIN_INVITE_CREATED:     { label: 'Admin : invitation créée',             badge: 'badge-info' },
+  ADMIN_INVITE_REVOKED:     { label: 'Admin : invitation révoquée',          badge: 'badge-warning' },
+  ADMIN_INVITE_ACCEPTED:    { label: 'Admin : invitation acceptée',          badge: 'badge-success' },
   // Mot de passe
   PASSWORD_RESET_REQUESTED: { label: 'Demande réinit. mot de passe',   badge: 'badge-warning' },
   PASSWORD_RESET_COMPLETED: { label: 'Mot de passe réinitialisé',      badge: 'badge-info' },
@@ -160,6 +176,15 @@ const formatDetails = (log: AuditLog): string => {
   const d = typeof log.details === 'string' ? JSON.parse(log.details) : log.details;
   const parts: string[] = [];
 
+  // Journal admin : « cible » + champs modifiés (avant → après)
+  if (d.target) parts.push(`Cible : ${d.target}`);
+  if (d.before && d.after && typeof d.before === 'object' && typeof d.after === 'object') {
+    for (const k of Object.keys(d.after)) {
+      if (JSON.stringify(d.before[k]) !== JSON.stringify(d.after[k])) {
+        parts.push(`${k} : ${d.before[k] ?? '—'} → ${d.after[k] ?? '—'}`);
+      }
+    }
+  }
   if (d.email) parts.push(`Email : ${d.email}`);
   if (d.role) parts.push(`Rôle : ${d.role}`);
   if (d.oldRole && d.newRole) parts.push(`${d.oldRole} → ${d.newRole}`);

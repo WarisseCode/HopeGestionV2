@@ -87,11 +87,11 @@ const AdminUsers: React.FC = () => {
 
   useEffect(() => { fetchUsers(); }, [searchQuery, roleFilter, statusFilter, verifiedFilter, providerFilter]);
 
-  const executeAction = async (userId: number, action: string, value?: string) => {
+  const executeAction = async (userId: number, action: string, value?: string, confirmEmail?: string) => {
     try {
       const data = await apiCall<{ message: string }>(`${API_URL}/admin/users/${userId}/action`, {
         method: 'POST',
-        body: JSON.stringify({ action, value }),
+        body: JSON.stringify({ action, value, confirmEmail }),
       });
       toast.success(data.message);
       fetchUsers();
@@ -237,7 +237,9 @@ const AdminUsers: React.FC = () => {
               <div className="divider my-1" />
               <li>
                 <button type="button" onClick={() => {
-                  if (confirm(`Supprimer définitivement ${u.nom} ?`)) executeAction(u.id, 'delete');
+                  // Suppression irréversible : on demande de retaper l'email (vérifié aussi côté serveur).
+                  const typed = window.prompt(`Suppression définitive de ${u.nom}.\nPour confirmer, tapez son email : ${u.email}`);
+                  if (typed !== null) executeAction(u.id, 'delete', undefined, typed);
                 }} className="text-error">
                   <Trash2 size={14} /> Supprimer
                 </button>
