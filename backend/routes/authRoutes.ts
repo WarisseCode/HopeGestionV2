@@ -106,12 +106,12 @@ const SALT_ROUNDS = 10;
 
 router.post('/register', validate(registerRules), async (req: Request, res: Response) => {
     try {
-        const { userId } = await authService.register(
+        const { userId, requiresVerification } = await authService.register(
             req.body,
             req.ip || 'unknown',
             (req.headers['user-agent'] as string) || 'unknown'
         );
-        res.status(201).json({ message: 'Utilisateur créé avec succès.', userId });
+        res.status(201).json({ message: 'Utilisateur créé avec succès.', userId, requiresVerification });
     } catch (error) {
         sendAuthError(res, error);
     }

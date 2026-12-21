@@ -1,4 +1,5 @@
 // frontend/src/components/SignupForm.tsx
+import toast from 'react-hot-toast';
 import React, { useState } from 'react';
 import { 
   User, 
@@ -92,7 +93,7 @@ const SignupForm: React.FC<SignupFormProps> = ({ onSignupSuccess, onGoBackToHome
     
     try {
       // Appel API pour l'inscription
-      await registerUser(
+      const result = await registerUser(
         formData.nom,
         formData.prenoms,
         formData.email,
@@ -100,6 +101,12 @@ const SignupForm: React.FC<SignupFormProps> = ({ onSignupSuccess, onGoBackToHome
         formData.password,
         formData.userType
       );
+      if (result.requiresVerification === false) {
+        // Vérification email désactivée par l'admin : le compte est déjà utilisable, pas de code à saisir.
+        toast.success('Compte créé. Vous pouvez vous connecter.');
+        navigate('/login');
+        return;
+      }
       // Rediriger vers la page de vérification d'email
       navigate('/verify-email', { state: { email: formData.email } });
       

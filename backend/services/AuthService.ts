@@ -11,6 +11,7 @@ import { AuditService } from './AuditService';
 import EmailService from './EmailService';
 import { validatePassword } from '../utils/passwordUtils';
 import { isAccountBlocked } from '../utils/accountStatus';
+import { isRegistrationOpen, isEmailVerificationRequired } from '../utils/platformSettings';
 
 const SALT_ROUNDS = 10;
 export const REFRESH_TOKEN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -154,7 +155,7 @@ class AuthService {
             throw new AuthError(401, "Votre compte est inactif ou suspendu. Veuillez contacter l'administrateur.");
         }
 
-        if (user.is_verified === false) {
+        if (user.is_verified === false && (await isEmailVerificationRequired())) {
             throw new AuthError(403, 'Veuillez vérifier votre adresse email avec le code que nous vous avons envoyé.', { isVerified: false });
         }
 
@@ -181,8 +182,18 @@ class AuthService {
 
     // ── Registration & OTP ────────────────────────────────────────────────────────
 
-    async register(input: RegisterInput, ipAddress: string, userAgent: string): Promise<{ userId: number }> {
+    async register(input: RegisterInput, ipAddress: string, userAgent: string): Promise<{ userId: number; requiresVerification: boolean }> {
         const { email, password, nom, prenoms, telephone, userType, invitationCode } = input;
+
+        // Réglage admin « Autoriser l'inscription ». Fermé : seules les personnes munies d'un code
+        // d'invitation VALIDE (locataire invité par un gestionnaire) peuvent encore créer un compte ;
+        // un code quelconque ne suffit pas, sinon la fermeture serait contournable.
+        if (!(await isRegistrationOpen())) {
+            const invited = invitationCode ? await this._invitationCodeIsValid(invitationCode) : false;
+            if (!invited) {
+                throw new AuthError(403, "Les inscriptions sont momentanément fermées. Si vous avez reçu une invitation, utilisez son lien.");
+            }
+        }
 
         if (!email || !password || !nom || !prenoms || !telephone) {
             throw new AuthError(400, 'Tous les champs sont requis : email, mot de passe, nom, prénoms et téléphone.');
@@ -208,6 +219,9 @@ class AuthService {
         }
 
         const password_hash = await bcrypt.hash(password, SALT_ROUNDS);
+        // Réglage admin « Vérification email obligatoire ». Désactivée : le compte est créé déjà
+        // vérifié, sans code ni email (utile si l'envoi d'emails est en panne).
+        const requiresVerification = await isEmailVerificationRequired();
         const otp            = Math.floor(100000 + Math.random() * 900000).toString();
         const otpExpiresAt   = new Date(Date.now() + 15 * 60 * 1000);
 
@@ -215,8 +229,9 @@ class AuthService {
         try {
             const result = await pool.query(
                 `INSERT INTO users (email, password_hash, nom, user_type, role, telephone, is_verified, verification_otp, otp_expires_at)
-                 VALUES ($1, $2, TRIM($3 || ' ' || $4), $5, $5, $6, false, $7, $8) RETURNING id`,
-                [sanitizedEmail, password_hash, nom, prenoms, safeUserType, cleanPhone, otp, otpExpiresAt]
+                 VALUES ($1, $2, TRIM($3 || ' ' || $4), $5, $5, $6, $9, $7, $8) RETURNING id`,
+                [sanitizedEmail, password_hash, nom, prenoms, safeUserType, cleanPhone,
+                 requiresVerification ? otp : null, requiresVerification ? otpExpiresAt : null, !requiresVerification]
             );
             userId = result.rows[0].id;
         } catch (err: any) {
@@ -226,7 +241,7 @@ class AuthService {
         }
 
         // Send OTP email — non-blocking so a failing SMTP server doesn't block registration
-        EmailService.sendEmail(
+        if (requiresVerification) EmailService.sendEmail(
             sanitizedEmail,
             'Vérification de votre compte - Hope Gestion',
             `Bonjour ${prenoms},\n\nMerci de vous être inscrit sur Hope Gestion.\nVotre code de vérification est : ${otp}\nIl est valide pendant 15 minutes.\n\nL'équipe Hope Gestion.`,
@@ -255,7 +270,15 @@ class AuthService {
                 .catch(err => console.error('[Auth] Error processing invitation code:', err));
         }
 
-        return { userId };
+        return { userId, requiresVerification };
+    }
+
+    /** Un code d'invitation existe-t-il et est-il encore utilisable ? (locataire individuel ou code gestionnaire) */
+    private async _invitationCodeIsValid(code: string): Promise<boolean> {
+        const t = await pool.query('SELECT 1 FROM tenants WHERE invitation_code = $1 AND user_id IS NULL', [code]);
+        if (t.rows.length > 0) return true;
+        const o = await pool.query('SELECT 1 FROM owners WHERE manager_code = $1', [code]);
+        return o.rows.length > 0;
     }
 
     private async _processInvitationCode(

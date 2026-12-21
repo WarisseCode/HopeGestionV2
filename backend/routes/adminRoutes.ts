@@ -6,6 +6,7 @@ import pool from '../db/database'; // Fix circular dependency
 import { validate } from '../middleware/validate';
 import { invalidateMaintenanceCache, ensureEmergencyToken } from '../middleware/maintenanceMiddleware';
 import { logAdminAction } from '../utils/adminAudit';
+import { invalidatePlatformSettings } from '../utils/platformSettings';
 import { validatePassword } from '../utils/passwordUtils';
 import { adminPublicUrl } from '../utils/adminHost';
 import { authService } from '../services/AuthService';
@@ -23,6 +24,8 @@ const assignSubRules = [
     body('userId').notEmpty().withMessage('userId est obligatoire').bail().isInt({ min: 1 }).withMessage('userId invalide'),
     body('planId').notEmpty().withMessage('planId est obligatoire').bail().isInt({ min: 1 }).withMessage('planId invalide'),
 ];
+// Rôles de l'équipe : jamais concernés par les abonnements (aucune limite ne leur est appliquée).
+const STAFF_ACCOUNT_ROLES = ['admin', 'direction'];
 const settingsRules = [body('settings').isObject().withMessage('settings doit être un objet')];
 const inviteRules = [
     body('email').notEmpty().withMessage('Email requis').bail().isEmail().withMessage('Email valide requis'),
@@ -285,6 +288,13 @@ router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
         const params: any[] = [];
         let paramIndex = 1;
 
+        // La direction ne voit pas les comptes administrateurs (cohérent avec l'historique, T-132) :
+        // pas utile à un rôle non technique, et inutile d'exposer l'existence de ces comptes.
+        // Le total des statistiques (ci-dessous) reste global.
+        if (isDirection(req)) {
+            query += ` AND role <> 'admin'`;
+        }
+
         if (search) {
             query += ` AND (nom ILIKE $${paramIndex} OR email ILIKE $${paramIndex} OR telephone ILIKE $${paramIndex})`;
             params.push(`%${search}%`);
@@ -348,6 +358,11 @@ router.get('/users/:id', async (req: AuthenticatedRequest, res: Response) => {
         }
 
         const user = userRes.rows[0];
+
+        // La direction ne consulte pas la fiche d'un administrateur (même réponse qu'un compte inexistant).
+        if (isDirection(req) && user.role === 'admin') {
+            return res.status(404).json({ message: 'Utilisateur introuvable.' });
+        }
 
         // Get related data
         let ownerData = null;
@@ -580,52 +595,71 @@ router.get('/agencies', async (req: AuthenticatedRequest, res: Response) => {
 // ==============================================
 router.get('/finances', async (req: AuthenticatedRequest, res: Response) => {
     try {
-        // 1. Total Transaction Monthly Volume
-        const volRes = await pool.query(`
-            SELECT 
-                TO_CHAR(date_paiement, 'Mon') as month,
-                SUM(montant) as total
-            FROM payments
-            WHERE date_paiement >= CURRENT_DATE - INTERVAL '12 months'
-            GROUP BY 1
-            ORDER BY MIN(date_paiement)
-        `);
+        // Deux notions DISTINCTES (elles étaient confondues avant) :
+        //  - revenue  = l'argent de la plateforme : paiements d'abonnement APPROUVÉS (subscription_payments) ;
+        //  - volume   = les loyers encaissés par les gestionnaires via la plateforme (payments).
+        // Avant, « revenus » = 5 % du volume des loyers (valeur inventée) et la requête lisait une colonne
+        // inexistante (p.status au lieu de p.statut) : l'erreur était avalée et la page restait vide.
+        const [revMonthly, volMonthly, revTotal, volTotal, txRes] = await Promise.all([
+            pool.query(`
+                SELECT TO_CHAR(COALESCE(payment_date, created_at), 'YYYY-MM') AS ym, SUM(amount) AS total
+                FROM subscription_payments
+                WHERE status = 'approved' AND COALESCE(payment_date, created_at) >= date_trunc('month', CURRENT_DATE) - INTERVAL '11 months'
+                GROUP BY 1`),
+            pool.query(`
+                SELECT TO_CHAR(date_paiement, 'YYYY-MM') AS ym, SUM(montant) AS total
+                FROM payments
+                WHERE date_paiement >= date_trunc('month', CURRENT_DATE) - INTERVAL '11 months'
+                GROUP BY 1`),
+            pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM subscription_payments WHERE status = 'approved'`),
+            pool.query(`SELECT COALESCE(SUM(montant), 0) AS total FROM payments`),
+            pool.query(`
+                SELECT sp.id, sp.amount, COALESCE(sp.payment_date, sp.created_at) AS paid_at, sp.status,
+                       u.nom AS user_name, pl.display_name AS plan_name
+                FROM subscription_payments sp
+                LEFT JOIN users u ON u.id = sp.user_id
+                LEFT JOIN plans pl ON pl.id = sp.plan_id
+                ORDER BY COALESCE(sp.payment_date, sp.created_at) DESC
+                LIMIT 20`),
+        ]);
 
-        // 2. Recent Transactions (Global)
-        const txRes = await pool.query(`
-            SELECT p.id, p.montant, p.date_paiement, p.type, p.status, 
-                   u.nom as user_name
-            FROM payments p
-            LEFT JOIN users u ON p.owner_id = u.id -- assuming owner_id links to users
-            ORDER BY p.date_paiement DESC
-            LIMIT 20
-        `);
+        // 12 derniers mois, y compris ceux sans paiement (courbe sans trou)
+        const rev = new Map<string, number>(revMonthly.rows.map((r: any) => [r.ym, parseFloat(r.total)]));
+        const vol = new Map<string, number>(volMonthly.rows.map((r: any) => [r.ym, parseFloat(r.total)]));
+        const history: Array<{ name: string; revenue: number; volume: number }> = [];
+        const now = new Date();
+        for (let k = 11; k >= 0; k--) {
+            const d = new Date(now.getFullYear(), now.getMonth() - k, 1);
+            const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            history.push({
+                name: d.toLocaleDateString('fr-FR', { month: 'short' }),
+                revenue: rev.get(ym) || 0,
+                volume: vol.get(ym) || 0,
+            });
+        }
 
-        // Mock SaaS Revenue (until Subscription module exists)
-        // We will assume 5% of total volume is platform revenue for now if no subscription table
-        const totalVolume = volRes.rows.reduce((acc, row) => acc + parseInt(row.total), 0);
-        const estimatedRevenue = totalVolume * 0.05; 
+        const statusOf = (s: string | null) =>
+            s === 'approved' ? 'success' : (s === 'failed' || s === 'declined' || s === 'canceled' || s === 'cancelled') ? 'failed' : 'pending';
 
         res.json({
             revenue: {
-                total: estimatedRevenue, 
-                volume: totalVolume
+                total: parseFloat(revTotal.rows[0].total) || 0,
+                volume: parseFloat(volTotal.rows[0].total) || 0,
             },
-            history: volRes.rows.map(r => ({ name: r.month, revenue: parseInt(r.total) * 0.05, volume: parseInt(r.total) })),
-            transactions: txRes.rows.map(r => ({
+            history,
+            transactions: txRes.rows.map((r: any) => ({
                 id: r.id,
-                type: r.type || 'Paiement Loyer',
+                type: r.plan_name ? `Abonnement ${r.plan_name}` : 'Abonnement',
                 user: r.user_name || 'Utilisateur inconnu',
-                amount: r.montant,
-                date: new Date(r.date_paiement).toLocaleDateString(),
-                status: 'success' // simplified
-            }))
+                amount: parseFloat(r.amount) || 0,
+                date: new Date(r.paid_at).toLocaleDateString('fr-FR'),
+                status: statusOf(r.status),
+            })),
         });
-
     } catch (error: any) {
+        // On ne renvoie plus un faux « tout est à zéro » : une panne doit se voir.
         console.error('Error fetching admin finances:', error);
-        // Fallback to empty if table doesn't exist
-        res.json({ revenue: { total: 0 }, history: [], transactions: [] });
+        res.status(500).json({ message: 'Erreur lors de la récupération des finances.' });
     }
 });
 
@@ -718,9 +752,13 @@ router.post('/subscriptions/assign', validate(assignSubRules), async (req: Authe
         const durationMonths: number = plan.duration_months || 1;
         const endDate: Date | null = plan.price === 0 ? null : new Date(Date.now() + durationMonths * 30 * 24 * 60 * 60 * 1000);
 
-        const targetUser = await pool.query('SELECT id, nom, email, current_plan_id FROM users WHERE id = $1', [userId]);
+        const targetUser = await pool.query('SELECT id, nom, email, role, current_plan_id FROM users WHERE id = $1', [userId]);
         if (targetUser.rows.length === 0) {
             return res.status(404).json({ message: 'Utilisateur introuvable.' });
+        }
+        // Un compte de l'équipe (admin, direction) n'a pas d'abonnement : il n'est soumis à aucune limite.
+        if (STAFF_ACCOUNT_ROLES.includes(targetUser.rows[0].role)) {
+            return res.status(400).json({ message: "Un compte de l'équipe n'a pas besoin d'abonnement." });
         }
         const prevSub = await pool.query(
             `SELECT id, plan_id, status, end_date FROM subscriptions
@@ -782,6 +820,10 @@ router.post('/subscriptions/:id/cancel', validate([adminIdParam]), async (req: A
         const before = await pool.query('SELECT id, user_id, plan_id, status, end_date FROM subscriptions WHERE id = $1', [id]);
         if (before.rows.length === 0) {
             return res.status(404).json({ message: 'Abonnement introuvable.' });
+        }
+        const owner = await pool.query('SELECT role FROM users WHERE id = $1', [before.rows[0].user_id]);
+        if (owner.rows[0] && STAFF_ACCOUNT_ROLES.includes(owner.rows[0].role)) {
+            return res.status(400).json({ message: "Un compte de l'équipe n'a pas d'abonnement à annuler." });
         }
         await pool.query(
             `UPDATE subscriptions
@@ -894,8 +936,6 @@ router.get('/settings', adminOnly, async (req: AuthenticatedRequest, res: Respon
                 maintenanceMode: settings['maintenance_mode'] === 'true',
                 allowRegistration: settings['allow_registration'] !== 'false',
                 requireEmailVerification: settings['require_email_verification'] !== 'false',
-                maxPropertiesPerUser: parseInt(settings['max_properties_per_user'] || '10'),
-                defaultUserRole: settings['default_user_role'] || 'gestionnaire',
             },
             email: {
                 host: process.env.EMAIL_HOST || '',
@@ -919,9 +959,26 @@ router.get('/settings', adminOnly, async (req: AuthenticatedRequest, res: Respon
 
 router.put('/settings', adminOnly, validate(settingsRules), async (req: AuthenticatedRequest, res: Response) => {
     try {
-        const { settings } = req.body;
-        if (!settings || typeof settings !== 'object') {
+        const rawSettings = req.body.settings;
+        if (!rawSettings || typeof rawSettings !== 'object') {
             return res.status(400).json({ message: 'Paramètres invalides.' });
+        }
+        // Liste blanche : on n'écrit que les réglages que le code lit réellement. Les anciennes
+        // clés (nombre max de biens, rôle par défaut) étaient enregistrées sans effet ; la limite
+        // de biens dépend maintenant uniquement du plan d'abonnement. Les clés inconnues sont
+        // ignorées sans erreur (un ancien onglet encore ouvert peut les renvoyer).
+        const ALLOWED_SETTINGS = ['platform_name', 'platform_description', 'allow_registration', 'require_email_verification'];
+        const BOOLEAN_SETTINGS = ['allow_registration', 'require_email_verification'];
+        const settings: Record<string, any> = {};
+        for (const k of ALLOWED_SETTINGS) {
+            if (rawSettings[k] === undefined) continue;
+            if (BOOLEAN_SETTINGS.includes(k) && !['true', 'false'].includes(String(rawSettings[k]))) {
+                return res.status(400).json({ message: `Valeur invalide pour ${k}.` });
+            }
+            settings[k] = rawSettings[k];
+        }
+        if (Object.keys(settings).length === 0) {
+            return res.status(400).json({ message: 'Aucun paramètre à enregistrer.' });
         }
 
         // Ensure admin_settings table exists
@@ -952,6 +1009,7 @@ router.put('/settings', adminOnly, validate(settingsRules), async (req: Authenti
         for (const [k, v] of Object.entries(settings)) after[k] = String(v);
         await logAdminAction(req, { action: 'ADMIN_SETTINGS_UPDATED', entityType: 'settings', before, after });
 
+        invalidatePlatformSettings(); // s'applique tout de suite, sans attendre le cache
         res.json({ message: 'Paramètres sauvegardés avec succès.' });
 
     } catch (error: any) {

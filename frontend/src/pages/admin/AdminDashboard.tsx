@@ -216,7 +216,7 @@ const AdminDashboard: React.FC = () => {
       iconBg: 'bg-primary/10 text-primary'
     },
     {
-      label: 'Revenus',
+      label: 'Loyers encaissés',
       value: stats ? `${formatCurrency(stats.revenue.total)}` : '0',
       sub: `${stats?.revenue.paymentsCount || 0} paiements`,
       trend: 0,
@@ -459,7 +459,7 @@ const AdminDashboard: React.FC = () => {
           <div className="bg-base-100 rounded-2xl p-6 shadow-sm border border-base-200">
             <div className="flex justify-between items-center mb-6">
               <div>
-                <h3 className="font-bold text-lg">Croissance & Revenus</h3>
+                <h3 className="font-bold text-lg">Croissance & loyers encaissés</h3>
                 <p className="text-xs text-base-content/50 mt-0.5">12 derniers mois</p>
               </div>
               <div className="flex gap-3 text-xs">
@@ -467,7 +467,7 @@ const AdminDashboard: React.FC = () => {
                   <span className="w-2.5 h-2.5 rounded-full bg-[#0d9488]" /> Utilisateurs
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#10b981]" /> Revenus
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#10b981]" /> Loyers encaissés
                 </span>
               </div>
             </div>
@@ -514,7 +514,7 @@ const AdminDashboard: React.FC = () => {
                       strokeWidth={2.5}
                       fillOpacity={1} 
                       fill="url(#gradRevenue)" 
-                      name="Revenus (FCFA)"
+                      name="Loyers encaissés (FCFA)"
                     />
                   </AreaChart>
                 </ResponsiveContainer>

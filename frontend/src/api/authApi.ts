@@ -14,6 +14,8 @@ interface AuthResponse {
 interface RegisterResponse {
     message: string;
     userId: number;
+    /** false : la vérification email est désactivée, le compte est déjà utilisable */
+    requiresVerification?: boolean;
 }
 
 /**

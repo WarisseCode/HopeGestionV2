@@ -22,8 +22,6 @@ interface PlatformSettings {
   maintenanceMode: boolean;
   allowRegistration: boolean;
   requireEmailVerification: boolean;
-  maxPropertiesPerUser: number;
-  defaultUserRole: string;
 }
 
 interface EmailConfig {
@@ -47,8 +45,6 @@ const AdminSettings: React.FC = () => {
     maintenanceMode: false,
     allowRegistration: true,
     requireEmailVerification: true,
-    maxPropertiesPerUser: 10,
-    defaultUserRole: 'gestionnaire',
   });
   const [email, setEmail] = useState<EmailConfig>({ host: '', port: '', user: '', from: '' });
   const [system, setSystem] = useState<SystemInfo>({
@@ -93,8 +89,6 @@ const AdminSettings: React.FC = () => {
               platform_description: platform.description,
               allow_registration: platform.allowRegistration.toString(),
               require_email_verification: platform.requireEmailVerification.toString(),
-              max_properties_per_user: platform.maxPropertiesPerUser.toString(),
-              default_user_role: platform.defaultUserRole,
             }
           }),
         }),
@@ -143,6 +137,51 @@ const AdminSettings: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Inscriptions — ces deux réglages sont réellement appliqués par le serveur */}
+      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
+        <div className="bg-base-100 rounded-2xl p-6 shadow-sm border border-base-200">
+          <h3 className="font-bold text-lg flex items-center gap-2 mb-5">
+            <Shield size={18} className="text-primary" />
+            Inscriptions
+          </h3>
+          <div className="space-y-4">
+            <label className="flex items-start justify-between gap-4 cursor-pointer">
+              <span>
+                <span className="font-medium text-sm block">Autoriser les nouvelles inscriptions</span>
+                <span className="text-xs text-base-content/60">
+                  Désactivé : plus personne ne peut créer de compte (formulaire et Google), sauf les personnes
+                  invitées par un gestionnaire avec un lien valide. Les comptes existants se connectent normalement.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                className="toggle toggle-primary mt-1"
+                checked={platform.allowRegistration}
+                onChange={(e) => setPlatform({ ...platform, allowRegistration: e.target.checked })}
+              />
+            </label>
+            <label className="flex items-start justify-between gap-4 cursor-pointer">
+              <span>
+                <span className="font-medium text-sm block">Vérification de l'email obligatoire</span>
+                <span className="text-xs text-base-content/60">
+                  Activé : un code reçu par email est demandé avant la première connexion. Désactivé : les nouveaux comptes
+                  sont directement utilisables (à réserver à une panne d'envoi d'emails).
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                className="toggle toggle-primary mt-1"
+                checked={platform.requireEmailVerification}
+                onChange={(e) => setPlatform({ ...platform, requireEmailVerification: e.target.checked })}
+              />
+            </label>
+            <p className="text-xs text-base-content/50">
+              La limite de biens par utilisateur dépend de son abonnement (page « Abonnements »).
+            </p>
+          </div>
+        </div>
+      </motion.div>
 
       {/* Email Configuration */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
