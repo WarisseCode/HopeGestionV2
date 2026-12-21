@@ -44,10 +44,8 @@ const PublicReservation = lazyWithReload(() => import('./pages/public/PublicRese
 
 // Admin pages
 const AdminDashboard = lazyWithReload(() => import('./pages/admin/AdminDashboard'));
-const AdminUsers = lazyWithReload(() => import('./pages/admin/AdminUsers'));
-const AdminAgencies = lazyWithReload(() => import('./pages/admin/AdminAgencies'));
-const AdminFinances = lazyWithReload(() => import('./pages/admin/AdminFinances'));
-const AdminSubscriptions = lazyWithReload(() => import('./pages/admin/AdminSubscriptions'));
+const AdminAccounts = lazyWithReload(() => import('./pages/admin/AdminAccounts'));
+const AdminBilling = lazyWithReload(() => import('./pages/admin/AdminBilling'));
 const AdminAuditLogs = lazyWithReload(() => import('./pages/admin/AdminAuditLogs'));
 const AdminSettings = lazyWithReload(() => import('./pages/admin/AdminSettings'));
 const NotFound = lazyWithReload(() => import('./pages/NotFound'));
@@ -209,12 +207,18 @@ const App: React.FC = () => {
                         <Suspense fallback={<ContentLoader />}>
                           <Routes>
                             <Route index element={<AdminDashboard />} />
-                            <Route path="users" element={<AdminUsers />} />
-                            <Route path="agencies" element={<AdminAgencies />} />
-                            <Route path="finances" element={<AdminFinances />} />
-                            <Route path="subscriptions" element={<AdminSubscriptions />} />
-                            <Route path="logs" element={<AdminAuditLogs />} />
-                            <Route path="settings" element={<RouteProtection allowedUserTypes={['admin']} allowedRoles={['admin']} deniedRedirect="/admin"><AdminSettings /></RouteProtection>} />
+                            {/* Structure en 5 rubriques (T-135) */}
+                            <Route path="comptes" element={<AdminAccounts />} />
+                            <Route path="abonnements" element={<AdminBilling />} />
+                            <Route path="activite" element={<AdminAuditLogs />} />
+                            <Route path="plateforme" element={<RouteProtection allowedUserTypes={['admin']} allowedRoles={['admin']} deniedRedirect="/admin"><AdminSettings /></RouteProtection>} />
+                            {/* Anciennes adresses (favoris, liens) : redirigées vers leur nouvelle rubrique */}
+                            <Route path="users" element={<Navigate to="/admin/comptes" replace />} />
+                            <Route path="agencies" element={<Navigate to="/admin/comptes?tab=agences" replace />} />
+                            <Route path="subscriptions" element={<Navigate to="/admin/abonnements" replace />} />
+                            <Route path="finances" element={<Navigate to="/admin/abonnements?tab=revenus" replace />} />
+                            <Route path="logs" element={<Navigate to="/admin/activite" replace />} />
+                            <Route path="settings" element={<Navigate to="/admin/plateforme" replace />} />
                             <Route path="*" element={<Navigate to="/admin" replace />} />
                           </Routes>
                         </Suspense>
