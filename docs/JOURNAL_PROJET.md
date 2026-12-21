@@ -2403,3 +2403,21 @@ Mis à jour automatiquement après chaque tâche.
   - **À savoir** : `platform_name` et `platform_description` restent enregistrés mais ne sont lus nulle part (sans effet, non exposés dans l'interface). L'application mobile utilise la même inscription : avec la vérification désactivée, elle afficherait encore l'écran de code (à adapter plus tard si le réglage est utilisé).
 - **Remplace / modifie** : complète T-131 et T-132 (direction), T-130 (abonnements) ; voir T-133 pour le sous-domaine.
 
+### T-135 : Panel admin restructuré en cinq rubriques
+- **Date** : 2026-12-21
+- **Statut** : Terminée
+- **Type** : Refactorisation
+- **Description** : Le menu à sept entrées devient cinq rubriques : Vue d'ensemble, Comptes (onglets Utilisateurs / Agences), Abonnements & revenus (onglets Abonnements / Revenus), Activité (« Historique des actions » pour la direction) et Plateforme (admin uniquement). Les pages existantes ne sont pas réécrites : elles sont regroupées par onglets.
+- **Fichiers touchés** : `frontend/src/components/admin/AdminTabs.tsx`, `frontend/src/pages/admin/AdminAccounts.tsx`, `frontend/src/pages/admin/AdminBilling.tsx` (nouveaux), `frontend/src/App.tsx`, `frontend/src/layout/AdminLayout.tsx`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Aucune fonctionnalité retirée ni réécrite** : chaque onglet affiche la page d'origine telle quelle, donc le risque de régression est minimal.
+  - **Onglet dans l'adresse (`?tab=`)** : lien, rechargement et bouton « retour » ramènent au bon onglet.
+  - **Anciennes adresses conservées** : `/admin/users`, `/agencies`, `/finances`, `/subscriptions`, `/logs`, `/settings` redirigent vers leur nouvelle rubrique (favoris et liens existants intacts). La direction reste refusée sur « Plateforme » (renvoyée vers l'accueil), comme avant sur « Configuration ».
+  - **En-tête** : il affiche la rubrique courante au lieu d'un « Vue Globale » figé, y compris sur mobile.
+  - **Cloche retirée** : son compteur n'était jamais alimenté (toujours 0), elle laissait croire à des notifications qui n'existent pas.
+- **Problèmes rencontrés** :
+  - **Menu mobile** (défaut antérieur) : replié, il restait collé à gauche en bandeau d'icônes de 80 px et cachait le début des pages. Il est maintenant caché par défaut sur mobile, s'ouvre par-dessus le contenu et se referme après navigation. Le bureau est inchangé.
+  - **Vérifié** (Playwright, base locale) : menus admin et direction, onglets et rechargement, six anciennes adresses, page Plateforme refusée à la direction, mobile 390 px sans défilement horizontal, aucune erreur JavaScript ; `tsc` OK, lint inchangé (la seule erreur sur ces fichiers est antérieure).
+  - **Pas encore fait** : le bloc de maintenance reste sur la Vue d'ensemble et l'invitation d'équipe dans Comptes ; les déplacer vers « Plateforme » serait une étape suivante.
+- **Remplace / modifie** : réorganise l'interface de T-130 à T-134 sans en changer le comportement.
+

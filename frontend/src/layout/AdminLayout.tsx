@@ -5,14 +5,11 @@ import {
   LayoutDashboard, 
   Users, 
   Settings, 
-  Building,
-  DollarSign,
   LogOut,
   Menu,
   X,
   ShieldAlert,
   Activity,
-  Bell,
   CreditCard
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
@@ -27,7 +24,6 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [userProfile, setUserProfile] = useState<any>(null);
-  const [notifCount, setNotifCount] = useState(0);
   const location = useLocation();
 
   React.useEffect(() => {
@@ -59,15 +55,14 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
   // (Le serveur applique les mêmes limites : ce menu n'est qu'un confort.)
   const isDirection = userProfile?.role === 'direction';
   const allMenuItems = [
-    { icon: <LayoutDashboard size={20} />, label: 'Tableau de bord', path: '/admin' },
-    { icon: <Users size={20} />, label: 'Utilisateurs', path: '/admin/users' },
-    { icon: <Building size={20} />, label: 'Agences', path: '/admin/agencies' },
-    { icon: <DollarSign size={20} />, label: 'Finances', path: '/admin/finances' },
-    { icon: <CreditCard size={20} />, label: 'Abonnements', path: '/admin/subscriptions' },
-    { icon: <Activity size={20} />, label: isDirection ? 'Historique des actions' : 'Audit Logs', path: '/admin/logs' },
-    { icon: <Settings size={20} />, label: 'Configuration', path: '/admin/settings' },
+    { icon: <LayoutDashboard size={20} />, label: "Vue d'ensemble", path: '/admin' },
+    { icon: <Users size={20} />, label: 'Comptes', path: '/admin/comptes' },
+    { icon: <CreditCard size={20} />, label: 'Abonnements & revenus', path: '/admin/abonnements' },
+    { icon: <Activity size={20} />, label: isDirection ? 'Historique des actions' : 'Activité', path: '/admin/activite' },
+    { icon: <Settings size={20} />, label: 'Plateforme', path: '/admin/plateforme' },
   ];
-  const menuItems = isDirection ? allMenuItems.filter((i) => i.path !== '/admin/settings') : allMenuItems;
+  const menuItems = isDirection ? allMenuItems.filter((i) => i.path !== '/admin/plateforme') : allMenuItems;
+
 
   const isActive = (path: string) => {
     if (path === '/admin') {
@@ -75,6 +70,9 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
     }
     return location.pathname.startsWith(path);
   };
+
+  // Titre de la section courante, affiché dans l'en-tête (remplace le « Vue Globale » figé)
+  const currentSection = menuItems.find((i) => isActive(i.path))?.label ?? "Vue d'ensemble";
 
   return (
     <div className="flex h-screen bg-base-200 font-sans text-base-content overflow-hidden">
@@ -93,6 +91,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
         className={`bg-primary text-primary-content shadow-xl z-30 transition-all duration-300 ease-in-out flex flex-col
           ${isSidebarOpen ? 'w-64' : 'w-20'} 
           fixed md:relative h-full
+          ${isMobile && !isSidebarOpen ? '-translate-x-full' : 'translate-x-0'}
         `}
       >
         {/* Logo Area */}
@@ -136,6 +135,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
             <Link 
               key={index} 
               to={item.path} 
+              onClick={() => { if (isMobile) setIsSidebarOpen(false); }}
                 className={`flex items-center gap-3 px-3 py-3 rounded-lg transition-all duration-200
                 ${isActive(item.path) 
                   ? 'bg-base-100 text-primary font-bold shadow-md translate-x-1' 
@@ -179,20 +179,12 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
                 >
                   <Menu size={24} />
                 </button>
-                <div className="hidden md:flex flex-col">
+                <div className="flex flex-col leading-tight">
                   <span className="text-xs text-base-content/50 font-bold uppercase tracking-wider">Espace Administration</span>
-                  <span className="font-bold text-lg text-primary">Vue Globale</span>
+                  <span className="font-bold text-lg text-primary">{currentSection}</span>
                 </div>
             </div>
 
-            <div className="flex items-center gap-4">
-                <div className="indicator">
-                    <Bell className="text-base-content/70" />
-                    {notifCount > 0 && (
-                        <span className="badge badge-xs badge-error indicator-item">{notifCount > 99 ? '99+' : notifCount}</span>
-                    )}
-                </div>
-            </div>
         </header>
 
         {/* Content Scroll Area */}
