@@ -1774,6 +1774,16 @@ const MIGRATIONS: Migration[] = [
             ALTER TABLE lots
                 ADD COLUMN IF NOT EXISTS details_supplementaires JSONB NOT NULL DEFAULT '[]'::jsonb;
         `
+    },
+    {
+        name: '072_admin_invitations_role',
+        // Une invitation du panel admin pouvait seulement créer un administrateur complet.
+        // Elle porte maintenant le rôle à créer : 'admin' (par défaut, comportement actuel)
+        // ou 'direction' (accès en lecture + attribution d'abonnements, sans configuration).
+        sql: `
+            ALTER TABLE admin_invitations
+                ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'admin';
+        `
     }
 ];
 

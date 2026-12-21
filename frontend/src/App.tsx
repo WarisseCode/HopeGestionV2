@@ -21,6 +21,7 @@ const ForgotPassword = lazyWithReload(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazyWithReload(() => import('./pages/ResetPassword'));
 const CompleteProfile = lazyWithReload(() => import('./pages/CompleteProfile'));
 const AcceptInvite = lazyWithReload(() => import('./pages/AcceptInvite'));
+const TeamInvite = lazyWithReload(() => import('./pages/TeamInvite'));
 const VerifyEmail = lazyWithReload(() => import('./pages/VerifyEmail'));
 const InvitationPage = lazyWithReload(() => import('./pages/public/InvitationPage'));
 const Maintenance = lazyWithReload(() => import('./pages/Maintenance'));
@@ -159,6 +160,7 @@ const App: React.FC = () => {
             <Route path="/reset-password/:token" element={<ResetPassword />} />
             <Route path="/complete-profile" element={<CompleteProfile />} />
             <Route path="/accept-invite" element={<AcceptInvite />} />
+            <Route path="/invitation-equipe" element={<TeamInvite />} />
             <Route path="/invitation/:token" element={<InvitationPage />} />
 
             {/* Pages marketing publiques */}
@@ -186,7 +188,7 @@ const App: React.FC = () => {
               element={
                 <ProtectedRoute>
                   <UserProvider>
-                    <RouteProtection allowedUserTypes={['admin']}>
+                    <RouteProtection allowedUserTypes={['admin']} allowedRoles={['admin', 'direction']}>
                       <AdminLayout onLogout={handleLogout}>
                         <Suspense fallback={<ContentLoader />}>
                           <Routes>
@@ -196,7 +198,7 @@ const App: React.FC = () => {
                             <Route path="finances" element={<AdminFinances />} />
                             <Route path="subscriptions" element={<AdminSubscriptions />} />
                             <Route path="logs" element={<AdminAuditLogs />} />
-                            <Route path="settings" element={<AdminSettings />} />
+                            <Route path="settings" element={<RouteProtection allowedUserTypes={['admin']} allowedRoles={['admin']} deniedRedirect="/admin"><AdminSettings /></RouteProtection>} />
                             <Route path="*" element={<Navigate to="/admin" replace />} />
                           </Routes>
                         </Suspense>

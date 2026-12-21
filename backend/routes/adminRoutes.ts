@@ -6,6 +6,7 @@ import pool from '../db/database'; // Fix circular dependency
 import { validate } from '../middleware/validate';
 import { invalidateMaintenanceCache, ensureEmergencyToken } from '../middleware/maintenanceMiddleware';
 import { logAdminAction } from '../utils/adminAudit';
+import { validatePassword } from '../utils/passwordUtils';
 import { authService } from '../services/AuthService';
 
 const router = Router();
@@ -25,20 +26,39 @@ const settingsRules = [body('settings').isObject().withMessage('settings doit ê
 const inviteRules = [
     body('email').notEmpty().withMessage('Email requis').bail().isEmail().withMessage('Email valide requis'),
     body('expiresInHours').optional({ nullable: true }).isInt({ min: 1, max: 720 }).withMessage('Durée invalide (heures)'),
+    body('role').optional({ nullable: true }).isIn(['admin', 'direction']).withMessage('Rôle invalide'),
 ];
 
-// Middleware: Verify Admin Role
-const verifyAdmin = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    // Allows 'admin' role OR dev backdoor if needed (but prefer strict role)
-    if (req.userRole === 'admin') {
+// ── Contrôle d'accès du panel ─────────────────────────────────────────────
+// Deux niveaux :
+//  - verifyStaff (tout le routeur) : 'admin' OU 'direction'. Le rôle « direction » (ex. un CTO
+//    non technique) consulte tout et peut attribuer/annuler un abonnement.
+//  - adminOnly (routes sensibles) : réservé au rôle 'admin' — actions sur les comptes,
+//    configuration, invitations, maintenance.
+// POURQUOI côté serveur : masquer un bouton dans l'interface ne protège rien ; c'est cette
+// vérification qui fait foi. Tout rôle inconnu reste refusé (liste blanche).
+const STAFF_ROLES = ['admin', 'direction'];
+
+const verifyStaff = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (req.userRole && STAFF_ROLES.includes(req.userRole)) {
         next();
     } else {
-        return res.status(403).json({ message: 'Accès refusé. Réservé aux administrateurs.' });
+        return res.status(403).json({ message: 'Accès refusé. Réservé à l\'équipe de la plateforme.' });
     }
 };
 
-// Apply verifyAdmin to all routes defined below
-router.use(verifyAdmin);
+const adminOnly = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (req.userRole === 'admin') return next();
+    // Une tentative de la direction sur une zone réservée est tracée (pas de silence).
+    await logAdminAction(req, {
+        action: 'ADMIN_ACCESS_DENIED', entityType: 'route',
+        details: { method: req.method, path: req.originalUrl.split('?')[0] },
+    });
+    return res.status(403).json({ message: 'Cette action est réservée aux administrateurs.' });
+};
+
+// Apply verifyStaff to all routes defined below
+router.use(verifyStaff);
 
 // ==============================================
 // 1. DASHBOARD STATS
@@ -361,7 +381,7 @@ const ADMIN_ACTION_AUDIT: Record<string, string> = {
     reset_password: 'ADMIN_PASSWORD_RESET_SENT',
 };
 
-router.post('/users/:id/action', validate(userActionRules), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/users/:id/action', adminOnly, validate(userActionRules), async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
     const { action, value, confirmEmail } = req.body;
 
@@ -830,7 +850,7 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
 // ==============================================
 // 5c. ADMIN SETTINGS
 // ==============================================
-router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/settings', adminOnly, async (req: AuthenticatedRequest, res: Response) => {
     try {
         // Check if settings table exists
         const settings: any = {};
@@ -872,7 +892,7 @@ router.get('/settings', async (req: AuthenticatedRequest, res: Response) => {
     }
 });
 
-router.put('/settings', validate(settingsRules), async (req: AuthenticatedRequest, res: Response) => {
+router.put('/settings', adminOnly, validate(settingsRules), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const { settings } = req.body;
         if (!settings || typeof settings !== 'object') {
@@ -927,8 +947,8 @@ function generateInviteCode(): string {
 }
 
 // POST /api/admin/invite - Create invitation for new admin
-router.post('/invite', validate(inviteRules), async (req: AuthenticatedRequest, res: Response) => {
-    const { email, expiresInHours = 48 } = req.body;
+router.post('/invite', adminOnly, validate(inviteRules), async (req: AuthenticatedRequest, res: Response) => {
+    const { email, expiresInHours = 48, role: inviteRole = 'admin' } = req.body;
 
     if (!email || !email.includes('@')) {
         return res.status(400).json({ message: 'Email valide requis.' });
@@ -951,19 +971,19 @@ router.post('/invite', validate(inviteRules), async (req: AuthenticatedRequest, 
         const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
 
         await pool.query(
-            `INSERT INTO admin_invitations (email, invite_code, invited_by, expires_at)
-             VALUES ($1, $2, $3, $4)`,
-            [email, inviteCode, req.userId, expiresAt]
+            `INSERT INTO admin_invitations (email, invite_code, invited_by, expires_at, role)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [email, inviteCode, req.userId, expiresAt, inviteRole]
         );
 
         // Le code d'invitation n'est JAMAIS journalisé (donne accès à un compte admin).
         await logAdminAction(req, {
             action: 'ADMIN_INVITE_CREATED', entityType: 'invitation', entityId: email,
-            after: { email, expires_at: expiresAt.toISOString() },
+            after: { email, role: inviteRole, expires_at: expiresAt.toISOString() },
         });
 
         // In production, send email with invite link
-        const inviteLink = `${process.env.FRONTEND_URL || 'http://localhost:5174'}/admin/accept-invite?code=${inviteCode}`;
+        const inviteLink = `${process.env.FRONTEND_URL || 'http://localhost:5174'}/invitation-equipe?code=${inviteCode}`;
 
         res.json({
             message: 'Invitation créée avec succès.',
@@ -978,10 +998,10 @@ router.post('/invite', validate(inviteRules), async (req: AuthenticatedRequest, 
 });
 
 // GET /api/admin/invites - List pending invitations
-router.get('/invites', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/invites', adminOnly, async (req: AuthenticatedRequest, res: Response) => {
     try {
         const result = await pool.query(`
-            SELECT ai.id, ai.email, ai.expires_at, ai.created_at, ai.used_at,
+            SELECT ai.id, ai.email, ai.role, ai.expires_at, ai.created_at, ai.used_at,
                    u.nom as invited_by_name
             FROM admin_invitations ai
             LEFT JOIN users u ON ai.invited_by = u.id
@@ -995,7 +1015,7 @@ router.get('/invites', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 // DELETE /api/admin/invites/:id - Revoke invitation
-router.delete('/invites/:id', validate([adminIdParam]), async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/invites/:id', adminOnly, validate([adminIdParam]), async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
     try {
         const before = await pool.query('SELECT id, email, expires_at, used_at FROM admin_invitations WHERE id = $1', [id]);
@@ -1037,16 +1057,30 @@ export async function acceptAdminInvite(req: any, res: Response) {
         }
 
         const invite = inviteResult.rows[0];
+        // Rôle porté par l'invitation (liste blanche : jamais une valeur libre issue du client).
+        const newRole: string = invite.role === 'direction' ? 'direction' : 'admin';
+
+        // Même politique de mot de passe que l'inscription classique.
+        const pwd = validatePassword(password);
+        if (!pwd.isValid) {
+            return res.status(400).json({ message: pwd.message ?? 'Mot de passe invalide.' });
+        }
 
         // Hash password
         const hashedPassword = await bcrypt.hash(password, 10);
 
+        // users.telephone est NOT NULL et UNIQUE : sans valeur, cette insertion échouait toujours
+        // (l'invitation admin n'a donc jamais pu aboutir). Un compte d'équipe n'a pas de numéro
+        // à saisir : on met un identifiant technique unique, modifiable plus tard dans « Mon compte ».
+        // Le compte est « vérifié » d'office : le lien d'invitation a été envoyé à cet email.
+        const placeholderPhone = `EQ-${crypto.randomBytes(6).toString('hex')}`;
+
         // Create admin user
         const userResult = await pool.query(
-            `INSERT INTO users (email, password_hash, nom, role, user_type, statut, created_at)
-             VALUES ($1, $2, $3, 'admin', 'admin', 'actif', NOW())
+            `INSERT INTO users (email, password_hash, nom, role, user_type, statut, telephone, is_verified, created_at)
+             VALUES ($1, $2, $3, $4, 'admin', 'actif', $5, true, NOW())
              RETURNING id, email, nom, role`,
-            [email, hashedPassword, nom || 'Admin']
+            [email, hashedPassword, nom || (newRole === 'direction' ? 'Direction' : 'Admin'), newRole, placeholderPhone]
         );
 
         // Mark invitation as used
@@ -1056,9 +1090,9 @@ export async function acceptAdminInvite(req: any, res: Response) {
         );
 
         // Route publique : pas de req authentifié, on trace l'acteur = le nouvel admin.
-        await logAdminAction({ userId: userResult.rows[0].id, userRole: 'admin', user: { email }, ip: req.ip, headers: req.headers } as any, {
+        await logAdminAction({ userId: userResult.rows[0].id, userRole: newRole, user: { email }, ip: req.ip, headers: req.headers } as any, {
             action: 'ADMIN_INVITE_ACCEPTED', entityType: 'user', entityId: userResult.rows[0].id,
-            after: { email, role: 'admin' }, details: { invitedBy: invite.invited_by },
+            after: { email, role: newRole }, details: { invitedBy: invite.invited_by },
         });
 
         res.json({
@@ -1084,7 +1118,7 @@ const maintenanceRules = [
 ];
 
 // GET /api/admin/maintenance/status - Récupérer le statut de maintenance
-router.get('/maintenance/status', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/maintenance/status', adminOnly, async (req: AuthenticatedRequest, res: Response) => {
     try {
         const [modeResult, schedResult, msgResult] = await Promise.all([
             pool.query("SELECT value, description FROM system_settings WHERE key = 'maintenance_mode'"),
@@ -1108,7 +1142,7 @@ router.get('/maintenance/status', async (req: AuthenticatedRequest, res: Respons
 
 // PUT /api/admin/maintenance/toggle - Activer/désactiver ou programmer la maintenance
 // Body: { enabled?: boolean, message?: string, scheduledAt?: string | null }
-router.put('/maintenance/toggle', validate(maintenanceRules), async (req: AuthenticatedRequest, res: Response) => {
+router.put('/maintenance/toggle', adminOnly, validate(maintenanceRules), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const { enabled, message, scheduledAt } = req.body as {
             enabled?: boolean;
@@ -1208,7 +1242,7 @@ router.put('/maintenance/toggle', validate(maintenanceRules), async (req: Authen
 });
 
 // DELETE /api/admin/maintenance/schedule - Annuler une maintenance programmée
-router.delete('/maintenance/schedule', async (req: AuthenticatedRequest, res: Response) => {
+router.delete('/maintenance/schedule', adminOnly, async (req: AuthenticatedRequest, res: Response) => {
     try {
         await pool.query(
             "UPDATE system_settings SET value = NULL, updated_at = NOW() WHERE key = 'maintenance_scheduled_at'"
@@ -1232,7 +1266,7 @@ export async function checkAdminInvite(req: any, res: Response) {
 
     try {
         const result = await pool.query(
-            `SELECT email, expires_at FROM admin_invitations 
+            `SELECT email, role, expires_at FROM admin_invitations 
              WHERE invite_code = $1 AND used_at IS NULL AND expires_at > NOW()`,
             [code]
         );
@@ -1244,6 +1278,7 @@ export async function checkAdminInvite(req: any, res: Response) {
         res.json({
             valid: true,
             email: result.rows[0].email,
+            role: result.rows[0].role,
             expiresAt: result.rows[0].expires_at
         });
 

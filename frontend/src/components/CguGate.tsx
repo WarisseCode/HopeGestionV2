@@ -67,7 +67,7 @@ const CguGate: React.FC<CguGateProps> = ({ children }) => {
                 let isAdmin = false;
                 try {
                     const payload = JSON.parse(atob(token.split('.')[1]));
-                    isAdmin = payload.role === 'admin';
+                    isAdmin = payload.role === 'admin' || payload.role === 'direction';
                 } catch (e) {
                     console.error('Error parsing token:', e);
                 }
