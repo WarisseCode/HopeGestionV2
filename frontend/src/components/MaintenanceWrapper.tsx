@@ -16,6 +16,7 @@ const EXCLUDED_PATHS = [
   '/maintenance',
   '/maintenance/emergency',
   '/login',
+  '/invitation-equipe',
 ];
 const EXCLUDED_PREFIXES = ['/admin'];
 

@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
+import { isAdminHost } from '../utils/adminHost';
 import { loginUser } from '../api/authApi';
 import { ArrowLeft, Loader2, Eye, EyeOff } from 'lucide-react';
 import Button from '../components/ui/Button';
@@ -146,6 +147,9 @@ const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, onGoBackToHome, o
                     </Button>
                 </form>
 
+                {/* Sous-domaine admin : pas de Google (non autorisé dans la console Google) ni de
+                    création de compte — l'espace est réservé à l'équipe, qui a déjà un compte. */}
+                {!isAdminHost && (
                 <div className="mt-6">
                     {googleLoading ? (
                         <div className="flex justify-center">
@@ -163,7 +167,9 @@ const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, onGoBackToHome, o
                         </div>
                     )}
                 </div>
+                )}
 
+                {!isAdminHost && (
                 <div className="mt-6 text-center text-sm">
                     <span className="text-base-content/60">Pas encore de compte ? </span>
                     <button 
@@ -173,7 +179,10 @@ const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, onGoBackToHome, o
                         Créer un compte
                     </button>
                 </div>
+                )}
 
+                {!isAdminHost && (
+                <>
                 <div className="divider my-8 text-base-content/50">OU</div>
 
                 <Button 
@@ -183,6 +192,8 @@ const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, onGoBackToHome, o
                 >
                     <ArrowLeft size={18} className="mr-2" /> Retour à l'accueil
                 </Button>
+                </>
+                )}
             </div>
         </div>
     );

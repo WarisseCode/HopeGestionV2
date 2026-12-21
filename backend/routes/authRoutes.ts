@@ -14,6 +14,7 @@ import { validate } from '../middleware/validate';
 import pool from '../db/database';
 import { JWT_SECRET } from '../config/config';
 import { authService, AuthError, REFRESH_TOKEN_MS } from '../services/AuthService';
+import { hostLoginRefusal } from '../utils/adminHost';
 import { USER_MANAGER_ROLES, ALL_ASSIGNABLE_ROLES, assignableRolesFor } from '../utils/roleHierarchy';
 
 const router = Router();
@@ -133,6 +134,13 @@ router.post('/login', validate(loginRules), async (req: Request, res: Response) 
             req.ip || 'unknown',
             (req.headers['user-agent'] as string) || 'unknown'
         );
+        // Équipe (admin/direction) ↔ sous-domaine admin uniquement (si ADMIN_HOST est défini).
+        // Refus AVANT d'envoyer cookie et jeton : aucune session d'équipe sur le site public.
+        const refusal = hostLoginRefusal(req, role);
+        if (refusal) {
+            console.warn(`🚨 Connexion refusée (mauvais domaine) userId:${userId} role:${role} host:${req.headers.host}`);
+            return res.status(403).json({ message: refusal });
+        }
         res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions);
         res.json({ message: 'Connexion réussie.', token: accessToken, role, userId });
     } catch (error) {

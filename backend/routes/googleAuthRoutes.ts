@@ -12,6 +12,7 @@ import { validate } from '../middleware/validate';
 import { protect, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { authService } from '../services/AuthService';
 import { isAccountBlocked } from '../utils/accountStatus';
+import { hostLoginRefusal } from '../utils/adminHost';
 
 const router = Router();
 
@@ -157,6 +158,12 @@ router.post('/google', validate(googleLoginRules), async (req: Request, res: Res
                 ipAddress: req.ip || 'unknown',
                 userAgent: (req.headers['user-agent'] as string) || 'unknown'
             });
+        }
+
+        // Équipe ↔ sous-domaine admin uniquement (si ADMIN_HOST est défini).
+        const hostRefusal = hostLoginRefusal(req, user.role);
+        if (hostRefusal) {
+            return res.status(403).json({ message: hostRefusal });
         }
 
         // 4. Generate JWT token
