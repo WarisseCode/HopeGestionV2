@@ -166,12 +166,11 @@ describe('rôle direction — actions des admins masquées dans le journal', () 
         expect(auditSqls().some(hasHide)).toBe(false);
     });
 
-    it('fiche d\'un compte admin : la direction ne reçoit aucune activité', async () => {
+    it('fiche d\'un compte admin : introuvable pour la direction (T-134)', async () => {
         q.mockReset();
         q.mockResolvedValueOnce({ rows: [{ id: 11, nom: 'Super', role: 'admin' }] }); // utilisateur
         const res = await request(app).get('/api/admin/users/11').set(auth('direction'));
-        expect(res.status).toBe(200);
-        expect(res.body.recentActivity).toEqual([]);
-        expect(auditSqls()).toHaveLength(0); // la requête d'activité n'est même pas lancée
+        expect(res.status).toBe(404);
+        expect(auditSqls()).toHaveLength(0); // aucune activité n'est même cherchée
     });
 });

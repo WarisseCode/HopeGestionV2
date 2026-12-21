@@ -1,5 +1,6 @@
 // backend/routes/googleAuthRoutes.ts
 
+import { isRegistrationOpen } from '../utils/platformSettings';
 import { Router, Request, Response } from 'express';
 import { body } from 'express-validator';
 import { OAuth2Client } from 'google-auth-library';
@@ -137,6 +138,13 @@ router.post('/google', validate(googleLoginRules), async (req: Request, res: Res
 
         } else {
             // 3b. New user - create with pending state
+            // Réglage admin « Autoriser l'inscription » : fermé, la création d'un NOUVEAU compte
+            // est refusée (les comptes existants se connectent toujours, bloc au-dessus).
+            if (!(await isRegistrationOpen())) {
+                return res.status(403).json({
+                    message: 'Les inscriptions sont momentanément fermées. Si vous avez reçu une invitation, utilisez son lien.'
+                });
+            }
             isNewUser = true;
             
             const insertResult = await pool.query(

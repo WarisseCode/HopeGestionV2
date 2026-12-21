@@ -2382,3 +2382,24 @@ Mis à jour automatiquement après chaque tâche.
   - **Reste à faire par l'utilisateur** : DNS, certificat, nginx, variables (voir `docs/SOUS_DOMAINE_ADMIN.md`). Il ne reste que le 2FA, mis en attente à la demande de l'utilisateur.
 - **Remplace / modifie** : complète T-130 à T-132 (étape 3, hors 2FA).
 
+### T-134 : Panel admin — réglages réels, vraies finances, comptes d'équipe sans abonnement
+- **Date** : 2026-12-21
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : État des lieux du panel admin, puis correction de ce qui était faux. (1) « Autoriser l'inscription » et « Vérification email obligatoire » deviennent de vrais réglages, appliqués par le serveur et modifiables dans une carte « Inscriptions ». (2) Les réglages « nombre max de biens » et « rôle par défaut », jamais lus nulle part, sont retirés : la limite de biens dépend uniquement du plan d'abonnement (déjà appliquée par `subscriptionLimits`). (3) Finances : les revenus sont les paiements d'abonnement approuvés ; les loyers encaissés sont affichés à part. (4) Aucun abonnement ne peut être attribué ou annulé sur un compte `admin` ou `direction`. (5) La direction ne voit plus les comptes admin dans la liste des utilisateurs ni leur fiche.
+- **Fichiers touchés** : `backend/utils/platformSettings.ts` (nouveau), `backend/services/AuthService.ts`, `backend/routes/authRoutes.ts`, `backend/routes/googleAuthRoutes.ts`, `backend/routes/adminRoutes.ts`, `backend/tests/routes/admin.platform.test.ts` et `auth.registrationSettings.test.ts` (nouveaux, 20 tests), `admin.direction.test.ts`, `auth.test.ts`, `auth.registerRole.test.ts`, `googleAuth.test.ts`, `frontend/src/pages/admin/AdminSettings.tsx`, `AdminFinances.tsx`, `AdminDashboard.tsx`, `frontend/src/components/SignupForm.tsx`, `frontend/src/api/authApi.ts`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Valeurs par défaut sûres** : si la table de réglages est absente ou la base indisponible, l'inscription reste ouverte (comportement historique) et la vérification email reste requise. Cache de 15 s, vidé à chaque enregistrement.
+  - **Inscription fermée, mais invitations valides acceptées** : un locataire invité par un gestionnaire (code locataire ou code gestionnaire existant) peut encore créer son compte ; un code inventé ne contourne pas la fermeture. Google : un NOUVEAU compte est refusé, les comptes existants se connectent.
+  - **Vérification email désactivée** : le compte est créé déjà vérifié, sans code ni email, et la connexion n'exige plus la vérification (y compris pour les comptes créés avant). L'inscription renvoie `requiresVerification` pour que le formulaire n'envoie pas vers une page de code inutile.
+  - **Réglages en liste blanche** côté serveur : les clés inconnues sont ignorées (un ancien onglet ouvert ne casse pas l'enregistrement), les booléens sont validés.
+  - **Revenus** : `subscription_payments` (statut `approved`) = revenu de la plateforme ; `payments` = loyers de vos clients, réétiqueté « Loyers encaissés » sur le tableau de bord et Finances. Le « revenu estimé à 5 % » inventé est supprimé.
+  - **Direction et comptes admin** : masqués dans la liste (`role <> 'admin'`) et fiche en 404, comme pour l'historique (T-132). Réversible en retirant ces deux gardes.
+- **Problèmes rencontrés** :
+  - **Page Finances toujours vide en production** : la requête lisait `p.status` alors que la colonne s'appelle `statut` ; l'erreur était avalée et un faux « tout à zéro » renvoyé. Une panne renvoie maintenant une erreur 500 visible.
+  - **Page Configuration** : elle n'affichait aucun des réglages de plateforme, donc rien ne pouvait être changé depuis l'interface ; les deux interrupteurs sont ajoutés.
+  - Les anciens tests d'authentification consommaient des réponses de base simulées : le module de réglages y est simulé.
+  - **Vérifié** : Jest 708/708, `tsc` backend et frontend, lint inchangé (34 problèmes avant et après, tous antérieurs) ; essai réel sur base locale : fermeture puis réouverture des inscriptions, inscription sans code, connexion refusée avant vérification, requêtes de Finances, liste et fiche masquées, abonnement refusé sur un compte admin.
+  - **À savoir** : `platform_name` et `platform_description` restent enregistrés mais ne sont lus nulle part (sans effet, non exposés dans l'interface). L'application mobile utilise la même inscription : avec la vérification désactivée, elle afficherait encore l'écran de code (à adapter plus tard si le réglage est utilisé).
+- **Remplace / modifie** : complète T-131 et T-132 (direction), T-130 (abonnements) ; voir T-133 pour le sous-domaine.
+

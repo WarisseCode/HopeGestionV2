@@ -73,7 +73,7 @@ const AdminFinances: React.FC = () => {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold">Revenus de la Plateforme</h1>
-          <p className="text-base-content/60">Suivi des paiements et transactions globales</p>
+          <p className="text-base-content/60">Vos revenus d'abonnement et le volume de loyers géré sur la plateforme</p>
         </div>
         <button onClick={fetchFinances} className="btn btn-sm btn-outline gap-1">
           <RefreshCw size={14} /> Actualiser
@@ -93,7 +93,7 @@ const AdminFinances: React.FC = () => {
                 <DollarSign size={22} />
               </div>
             </div>
-            <div className="mt-3 text-xs opacity-70">Estimation basée sur les paiements</div>
+            <div className="mt-3 text-xs opacity-70">Paiements d'abonnement approuvés</div>
           </div>
         </motion.div>
 
@@ -101,14 +101,14 @@ const AdminFinances: React.FC = () => {
           <div className="bg-base-100 rounded-2xl p-5 shadow-sm border border-base-200">
             <div className="flex justify-between items-start">
               <div>
-                <p className="text-base-content/60 font-medium text-sm">Volume Total</p>
+                <p className="text-base-content/60 font-medium text-sm">Loyers encaissés</p>
                 <h3 className="text-3xl font-bold mt-2">{formatCurrency(volume)} FCFA</h3>
               </div>
               <div className="p-3 bg-secondary/10 text-secondary rounded-xl">
                 <Wallet size={22} />
               </div>
             </div>
-            <div className="mt-3 text-xs text-base-content/60">Total des paiements enregistrés</div>
+            <div className="mt-3 text-xs text-base-content/60">Volume géré par vos clients (pas votre revenu)</div>
           </div>
         </motion.div>
 
@@ -133,7 +133,7 @@ const AdminFinances: React.FC = () => {
         <div className="bg-base-100 rounded-2xl p-6 shadow-sm border border-base-200">
           <div className="flex justify-between items-center mb-6">
             <div>
-              <h3 className="font-bold text-lg">Évolution des Revenus</h3>
+              <h3 className="font-bold text-lg">Évolution sur 12 mois</h3>
               <p className="text-xs text-base-content/50 mt-0.5">12 derniers mois</p>
             </div>
           </div>
@@ -155,8 +155,8 @@ const AdminFinances: React.FC = () => {
                     }}
                   />
                   <Legend verticalAlign="top" height={36}/>
-                  <Bar dataKey="volume" name="Volume (FCFA)" fill="#570DF8" radius={[4, 4, 0, 0]} barSize={20} />
-                  <Bar dataKey="revenue" name="Revenus (FCFA)" fill="#10b981" radius={[4, 4, 0, 0]} barSize={20} />
+                  <Bar dataKey="volume" name="Loyers encaissés (FCFA)" fill="#570DF8" radius={[4, 4, 0, 0]} barSize={20} />
+                  <Bar dataKey="revenue" name="Revenus abonnements (FCFA)" fill="#10b981" radius={[4, 4, 0, 0]} barSize={20} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
@@ -175,7 +175,7 @@ const AdminFinances: React.FC = () => {
       {/* Recent Transactions */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.5 }}>
         <div className="bg-base-100 rounded-2xl p-6 shadow-sm border border-base-200">
-          <h3 className="font-bold text-lg mb-4">Dernières Transactions</h3>
+          <h3 className="font-bold text-lg mb-4">Derniers paiements d'abonnement</h3>
           {transactions.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="table w-full">
@@ -213,7 +213,7 @@ const AdminFinances: React.FC = () => {
           ) : (
             <div className="text-center py-12 text-base-content/60">
               <CreditCard size={36} className="mx-auto mb-2 opacity-30" />
-              <p className="text-sm">Aucune transaction enregistrée</p>
+              <p className="text-sm">Aucun paiement d'abonnement enregistré</p>
             </div>
           )}
         </div>

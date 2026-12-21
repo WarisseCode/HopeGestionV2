@@ -11,6 +11,13 @@ import cookieParser from 'cookie-parser';
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
+// Réglages de plateforme : valeurs par défaut (inscription ouverte, vérification requise), sans requête SQL.
+jest.mock('../../utils/platformSettings', () => ({
+  isRegistrationOpen: jest.fn().mockResolvedValue(true),
+  isEmailVerificationRequired: jest.fn().mockResolvedValue(true),
+  invalidatePlatformSettings: jest.fn(),
+}));
+
 jest.mock('../../db/database', () => ({
     __esModule: true,
     default: { query: jest.fn(), connect: jest.fn() },
