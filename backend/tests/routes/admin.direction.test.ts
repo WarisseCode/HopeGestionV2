@@ -132,3 +132,46 @@ describe('invitations équipe', () => {
         expect(sqls().some(s => s.includes('INSERT INTO users'))).toBe(false);
     });
 });
+
+describe('rôle direction — actions des admins masquées dans le journal', () => {
+    beforeEach(() => { q.mockReset(); q.mockResolvedValue({ rows: [{ count: '0' }] }); });
+    const hasHide = (sql: string) => sql.includes("role = 'admin'");
+    const auditSqls = () => sqls().filter(s => s.includes('FROM audit_logs'));
+
+    it('historique : la direction reçoit une requête qui exclut les acteurs admin (liste, total, filtres)', async () => {
+        const res = await request(app).get('/api/admin/audit-logs?search=x&action=LOGIN').set(auth('direction'));
+        expect(res.status).toBe(200);
+        const list = auditSqls();
+        expect(list.length).toBeGreaterThanOrEqual(4); // total, liste, actions, modules
+        list.forEach(s => expect(hasHide(s)).toBe(true));
+    });
+
+    it('historique : l\'admin voit tout (aucun filtre)', async () => {
+        const res = await request(app).get('/api/admin/audit-logs').set(auth('admin'));
+        expect(res.status).toBe(200);
+        auditSqls().forEach(s => expect(hasHide(s)).toBe(false));
+    });
+
+    it('historique : le total est calculé par une vraie requête COUNT (paramètres alignés)', async () => {
+        await request(app).get('/api/admin/audit-logs?search=x&action=LOGIN&module=admin').set(auth('direction'));
+        const count = q.mock.calls.find(c => String(c[0]).trim().startsWith('SELECT COUNT(*) FROM audit_logs'))!;
+        expect(count[1]).toEqual(['%x%', 'LOGIN', 'admin']);
+    });
+
+    it('fil d\'activité de l\'accueil : filtré pour la direction, complet pour l\'admin', async () => {
+        await request(app).get('/api/admin/stats/activity').set(auth('direction'));
+        expect(auditSqls().every(hasHide)).toBe(true);
+        q.mockClear();
+        await request(app).get('/api/admin/stats/activity').set(auth('admin'));
+        expect(auditSqls().some(hasHide)).toBe(false);
+    });
+
+    it('fiche d\'un compte admin : la direction ne reçoit aucune activité', async () => {
+        q.mockReset();
+        q.mockResolvedValueOnce({ rows: [{ id: 11, nom: 'Super', role: 'admin' }] }); // utilisateur
+        const res = await request(app).get('/api/admin/users/11').set(auth('direction'));
+        expect(res.status).toBe(200);
+        expect(res.body.recentActivity).toEqual([]);
+        expect(auditSqls()).toHaveLength(0); // la requête d'activité n'est même pas lancée
+    });
+});

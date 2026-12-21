@@ -57,6 +57,20 @@ const adminOnly = async (req: AuthenticatedRequest, res: Response, next: NextFun
     return res.status(403).json({ message: 'Cette action est réservée aux administrateurs.' });
 };
 
+// ── Journal : ce que la direction ne voit pas ─────────────────────────────
+// Les actions faites par un compte administrateur sont réservées aux administrateurs.
+// POURQUOI filtrer côté SQL (et pas dans l'interface) : sinon les lignes circulent quand
+// même dans la réponse de l'API. On exclut sur user_id ET sur user_name : d'anciennes
+// lignes (maintenance) n'ont pas d'user_id mais portent l'email de l'admin.
+// Le filtre s'applique à TOUS les endroits qui lisent audit_logs (historique, fil d'activité
+// de l'accueil, activité récente d'une fiche) — pas seulement à la page Historique.
+const hideAdminActorsSql = (alias = ''): string => {
+    const c = alias ? `${alias}.` : '';
+    return `(COALESCE(${c}user_id, '') NOT IN (SELECT id::text FROM users WHERE role = 'admin')
+             AND COALESCE(${c}user_name, '') NOT IN (SELECT email FROM users WHERE role = 'admin' AND email IS NOT NULL))`;
+};
+const isDirection = (req: AuthenticatedRequest) => req.userRole === 'direction';
+
 // Apply verifyStaff to all routes defined below
 router.use(verifyStaff);
 
@@ -195,6 +209,7 @@ router.get('/stats/activity', async (req: AuthenticatedRequest, res: Response) =
                 al.created_at,
                 al.ip_address
             FROM audit_logs al
+            ${isDirection(req) ? `WHERE ${hideAdminActorsSql('al')}` : ''}
             ORDER BY al.created_at DESC
             LIMIT 15
         `);
@@ -347,7 +362,10 @@ router.get('/users/:id', async (req: AuthenticatedRequest, res: Response) => {
 
         // Recent activity
         let recentActivity: any[] = [];
+        // La direction ne voit pas l'activité d'un compte administrateur.
+        const hideActivity = isDirection(req) && user.role === 'admin';
         try {
+            if (hideActivity) throw new Error('hidden');
             const actRes = await pool.query(`
                 SELECT action, module, created_at 
                 FROM audit_logs WHERE user_id = $1 
@@ -788,37 +806,41 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
         const { search, action, module: mod, page = '1', limit = '50' } = req.query;
         const offset = (parseInt(page as string) - 1) * parseInt(limit as string);
 
-        let query = `
-            SELECT id, user_id, action, module, entity_type, entity_id, 
-                   details, user_name, ip_address, user_agent, created_at
-            FROM audit_logs WHERE 1=1
-        `;
+        // WHERE construit à part pour servir à la fois à la liste et au comptage
+        // (l'ancien comptage réécrivait le texte de la requête avec une regex fragile).
+        let where = 'WHERE 1=1';
         const params: any[] = [];
         let paramIndex = 1;
 
+        if (isDirection(req)) {
+            where += ` AND ${hideAdminActorsSql()}`;
+        }
         if (search) {
-            query += ` AND (user_name ILIKE $${paramIndex} OR action ILIKE $${paramIndex} OR ip_address ILIKE $${paramIndex})`;
+            where += ` AND (user_name ILIKE $${paramIndex} OR action ILIKE $${paramIndex} OR ip_address ILIKE $${paramIndex})`;
             params.push(`%${search}%`);
             paramIndex++;
         }
         if (action && action !== 'all') {
-            query += ` AND action = $${paramIndex}`;
+            where += ` AND action = $${paramIndex}`;
             params.push(action);
             paramIndex++;
         }
         if (mod && mod !== 'all') {
-            query += ` AND module = $${paramIndex}`;
+            where += ` AND module = $${paramIndex}`;
             params.push(mod);
             paramIndex++;
         }
 
         // Get total count
-        const countQuery = query.replace(/SELECT .+ FROM/, 'SELECT COUNT(*) FROM');
-        const countRes = await pool.query(countQuery, params);
+        const countRes = await pool.query(`SELECT COUNT(*) FROM audit_logs ${where}`, [...params]);
         const total = parseInt(countRes.rows[0].count);
 
         // Get paginated results
-        query += ` ORDER BY created_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
+        const query = `
+            SELECT id, user_id, action, module, entity_type, entity_id,
+                   details, user_name, ip_address, user_agent, created_at
+            FROM audit_logs ${where}
+            ORDER BY created_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
         params.push(parseInt(limit as string), offset);
 
         const result = await pool.query(query, params);
@@ -827,8 +849,10 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
         let actions: string[] = [];
         let modules: string[] = [];
         try {
-            const actionsRes = await pool.query('SELECT DISTINCT action FROM audit_logs ORDER BY action');
-            const modulesRes = await pool.query('SELECT DISTINCT module FROM audit_logs WHERE module IS NOT NULL ORDER BY module');
+            // Les listes de filtres ne doivent pas non plus révéler les types d'actions des admins.
+            const hide = isDirection(req) ? `AND ${hideAdminActorsSql()}` : '';
+            const actionsRes = await pool.query(`SELECT DISTINCT action FROM audit_logs WHERE 1=1 ${hide} ORDER BY action`);
+            const modulesRes = await pool.query(`SELECT DISTINCT module FROM audit_logs WHERE module IS NOT NULL ${hide} ORDER BY module`);
             actions = actionsRes.rows.map(r => r.action);
             modules = modulesRes.rows.map(r => r.module);
         } catch (e) {}

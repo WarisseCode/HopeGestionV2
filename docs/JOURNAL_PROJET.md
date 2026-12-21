@@ -2349,3 +2349,17 @@ Mis à jour automatiquement après chaque tâche.
   - **Test navigateur.** Playwright (compte direction puis admin, base locale) : menus, boutons, accès direct à `/admin/settings` (renvoyé vers `/admin`) et page d'invitation conformes. Deux erreurs JS `gis is not defined` : script Google bloqué par le réseau de cette session, sans rapport.
   - **Appels API réels** avec le compte direction : statistiques, utilisateurs, agences, finances, abonnements, historique en 200 ; configuration, invitations, maintenance et actions sur les comptes en 403 ; attribution d'abonnement réussie et tracée au nom de la direction.
 - **Remplace / modifie** : complète T-130 (le rôle direction s'appuie sur son journal). Reste l'étape 3 : 2FA et sous-domaine admin.
+
+### T-132 : Direction — les actions des administrateurs masquées dans le journal
+- **Date** : 2026-12-21
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : La direction (CTO) voit toujours l'historique des actions, sauf celles effectuées par un compte administrateur, qui restent réservées à l'admin. Le filtre est appliqué côté serveur aux trois endroits qui lisent le journal.
+- **Fichiers touchés** : `backend/routes/adminRoutes.ts`, `backend/tests/routes/admin.direction.test.ts` (+5 tests), `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Filtre SQL, pas d'interface.** Les lignes des admins ne sortent jamais de l'API pour un compte direction. Il porte sur l'identifiant ET le nom du compte (d'anciennes lignes de maintenance n'ont pas d'identifiant, seulement l'email).
+  - **Trois endroits couverts** : la page Historique (liste, total, et listes de filtres, pour ne pas révéler les types d'actions des admins), le fil « activité récente » de l'accueil, et l'activité récente affichée sur la fiche d'un compte admin. La recherche « superadmin » ne renvoie rien à la direction.
+  - **Définition retenue de « admin principal »** : tout compte dont le rôle est `admin`, car la base ne distingue pas un admin principal des autres. Les actions de la direction elle-même et celles des utilisateurs ordinaires restent visibles.
+  - **Comptage fiabilisé.** Le total de la page Historique était calculé en réécrivant le texte de la requête avec une expression régulière ; le filtre ajouté l'aurait cassé. La clause WHERE est maintenant construite à part pour la liste et pour le total.
+- **Problèmes rencontrés** : un test a montré que le même tableau de paramètres était modifié après le comptage ; une copie est maintenant passée (sans effet en production, mais plus sûr).
+- **Remplace / modifie** : complète T-131 (rôle direction).
