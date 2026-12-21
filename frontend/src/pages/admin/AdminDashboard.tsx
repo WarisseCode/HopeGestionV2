@@ -29,6 +29,7 @@ import {
 } from 'recharts';
 import { API_URL } from '../../config';
 import { getToken } from '../../api/authApi';
+import { useUser } from '../../contexts/UserContext';
 
 interface StatsData {
   users: { total: number; active: number; thisMonth: number; trend: number };
@@ -55,6 +56,8 @@ interface ActivityItem {
 }
 
 const AdminDashboard: React.FC = () => {
+  const { user: currentUser } = useUser();
+  const isDirection = currentUser?.role === 'direction';
   const [stats, setStats] = useState<StatsData | null>(null);
   const [growth, setGrowth] = useState<GrowthData[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
@@ -193,7 +196,7 @@ const AdminDashboard: React.FC = () => {
 
   useEffect(() => { 
     fetchAll(); 
-    fetchMaintenanceStatus();
+    if (!isDirection) fetchMaintenanceStatus();
   }, []);
 
   const formatCurrency = (value: number): string => {
@@ -285,7 +288,8 @@ const AdminDashboard: React.FC = () => {
             Actualiser
           </button>
 
-          {/* Maintenance block */}
+          {/* Maintenance block — réservé aux administrateurs (la direction ne le voit pas) */}
+          {!isDirection && (
           <div className="flex flex-col gap-2 relative">
             {/* Toggle rapide */}
             <div className="flex items-center gap-2">
@@ -379,6 +383,7 @@ const AdminDashboard: React.FC = () => {
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
 

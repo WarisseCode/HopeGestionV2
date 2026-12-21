@@ -2329,3 +2329,23 @@ Mis à jour automatiquement après chaque tâche.
   - **Journal lisible.** Libellés français ajoutés et résumé « champ : avant → après » dans la page Audit Logs.
 - **Problèmes rencontrés** : l'action `reset_password` n'était reliée à aucun bouton de l'interface actuelle ; elle est corrigée côté API pour la suite (rôle « direction »). Les tests simulaient à tort une lecture d'email dans `protect` (le jeton le contient déjà) ; corrigé.
 - **Remplace / modifie** : — (étape 1 du chantier panel admin ; étapes 2 « rôle direction » et 3 « 2FA + sous-domaine » à venir)
+
+### T-131 : Panel admin — rôle « direction » pour le CTO (étape 2)
+- **Date** : 2026-12-21
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Nouveau rôle `direction` : le CTO consulte tout le panel (tableau de bord, utilisateurs, agences, finances, abonnements, historique) et peut attribuer ou annuler un abonnement. Il ne peut ni suspendre ou réactiver un compte, ni changer un rôle, ni supprimer, ni toucher à la configuration, aux invitations ou à la maintenance. L'administrateur crée son compte depuis « Utilisateurs → Inviter un membre de l'équipe ».
+- **Fichiers touchés** : `backend/routes/adminRoutes.ts`, `backend/scripts/runMigrations.ts` (migration 072), `backend/tests/routes/admin.direction.test.ts` (nouveau, 21 tests), `frontend/src/pages/TeamInvite.tsx` (nouveau), `frontend/src/App.tsx`, `frontend/src/components/RouteProtection.tsx`, `frontend/src/components/CguGate.tsx`, `frontend/src/layout/AdminLayout.tsx`, `frontend/src/pages/admin/AdminUsers.tsx`, `frontend/src/pages/admin/AdminDashboard.tsx`, `frontend/src/pages/UserDashboardRedirect.tsx`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Deux niveaux côté serveur.** Tout le routeur exige `admin` ou `direction` (liste blanche : tout autre rôle est refusé, même en lecture). Les routes sensibles exigent `admin` : actions sur les comptes, configuration, invitations, maintenance. Une tentative de la direction sur ces zones est refusée et tracée (`ADMIN_ACCESS_DENIED`).
+  - **Interface adaptée, sans en dépendre.** Pour la direction : menu sans « Configuration », « Audit Logs » devient « Historique des actions », pas de bloc maintenance, pas de menu d'actions sur les comptes (un bouton « Voir les détails » à la place). Ces masquages ne sont qu'un confort : le serveur fait foi.
+  - **Création du compte par invitation.** L'invitation porte le rôle (`admin_invitations.role`, défaut `admin`, valeurs `admin` ou `direction` seulement). La personne choisit elle-même son mot de passe sur une page publique `/invitation-equipe` ; l'admin ne le connaît jamais. Le lien est affiché à copier (pas d'envoi d'email pour l'instant).
+  - **Pas de promotion directe.** Un compte existant ne devient pas « direction » par « Changer le rôle » : seule l'invitation le crée, pour que le compte soit propre (sans données gestionnaire).
+  - **Exemption CGU** étendue à la direction, comme pour les admins.
+  - **Garde sur le rôle exact** dans la zone admin : un compte rétrogradé qui garde l'ancien `user_type = 'admin'` n'ouvre plus le panel ; la redirection évite aussi une boucle `/dashboard` ↔ `/admin`.
+- **Problèmes rencontrés** :
+  - **Bug existant corrigé.** L'acceptation d'une invitation admin échouait toujours : `users.telephone` est obligatoire et unique et n'était pas renseigné. Un identifiant technique unique est maintenant enregistré, et le compte est marqué vérifié (le lien a été envoyé à cet email).
+  - **Mot de passe.** Cette route n'appliquait aucune règle de mot de passe ; elle applique maintenant la même politique que l'inscription.
+  - **Test navigateur.** Playwright (compte direction puis admin, base locale) : menus, boutons, accès direct à `/admin/settings` (renvoyé vers `/admin`) et page d'invitation conformes. Deux erreurs JS `gis is not defined` : script Google bloqué par le réseau de cette session, sans rapport.
+  - **Appels API réels** avec le compte direction : statistiques, utilisateurs, agences, finances, abonnements, historique en 200 ; configuration, invitations, maintenance et actions sur les comptes en 403 ; attribution d'abonnement réussie et tracée au nom de la direction.
+- **Remplace / modifie** : complète T-130 (le rôle direction s'appuie sur son journal). Reste l'étape 3 : 2FA et sous-domaine admin.

@@ -55,15 +55,19 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
 
   const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
 
-  const menuItems = [
+  // Rôle « direction » : menu réduit, vocabulaire simple, pas de Configuration.
+  // (Le serveur applique les mêmes limites : ce menu n'est qu'un confort.)
+  const isDirection = userProfile?.role === 'direction';
+  const allMenuItems = [
     { icon: <LayoutDashboard size={20} />, label: 'Tableau de bord', path: '/admin' },
     { icon: <Users size={20} />, label: 'Utilisateurs', path: '/admin/users' },
     { icon: <Building size={20} />, label: 'Agences', path: '/admin/agencies' },
     { icon: <DollarSign size={20} />, label: 'Finances', path: '/admin/finances' },
     { icon: <CreditCard size={20} />, label: 'Abonnements', path: '/admin/subscriptions' },
-    { icon: <Activity size={20} />, label: 'Audit Logs', path: '/admin/logs' },
+    { icon: <Activity size={20} />, label: isDirection ? 'Historique des actions' : 'Audit Logs', path: '/admin/logs' },
     { icon: <Settings size={20} />, label: 'Configuration', path: '/admin/settings' },
   ];
+  const menuItems = isDirection ? allMenuItems.filter((i) => i.path !== '/admin/settings') : allMenuItems;
 
   const isActive = (path: string) => {
     if (path === '/admin') {
@@ -96,7 +100,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
           {isSidebarOpen ? (
             <div className="flex items-center gap-2 font-bold text-xl">
               <ShieldAlert className="text-warning" />
-              <span>SUPER ADMIN</span>
+              <span>{isDirection ? 'DIRECTION' : 'SUPER ADMIN'}</span>
             </div>
           ) : (
              <ShieldAlert className="mx-auto text-warning" />
@@ -115,13 +119,13 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children, onLogout }) => {
         <div className="p-4 border-b border-primary-content/10 flex items-center gap-3 bg-primary-focus/50">
             <div className="avatar placeholder">
               <div className="bg-warning text-warning-content rounded-full w-10 flex items-center justify-center">
-                <span className="text-xs font-bold">SA</span>
+                <span className="text-xs font-bold">{isDirection ? 'DI' : 'SA'}</span>
               </div>
             </div>
             {isSidebarOpen && (
                 <div className="overflow-hidden">
                     <p className="font-semibold text-sm truncate">{userProfile?.nom || 'Admin'}</p>
-                    <p className="text-xs opacity-70 truncate">Super Administrateur</p>
+                    <p className="text-xs opacity-70 truncate">{isDirection ? 'Direction' : 'Super Administrateur'}</p>
                 </div>
             )}
         </div>

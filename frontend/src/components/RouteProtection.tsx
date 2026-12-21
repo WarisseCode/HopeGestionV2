@@ -5,10 +5,14 @@ import { useUser } from '../contexts/UserContext';
 
 interface RouteProtectionProps {
   allowedUserTypes: string[];
+  /** Restreint en plus par rôle exact (ex. zone admin : ['admin','direction']). Optionnel : sans lui, comportement inchangé. */
+  allowedRoles?: string[];
+  /** Où renvoyer un utilisateur connecté mais non autorisé par `allowedRoles`. */
+  deniedRedirect?: string;
   children: React.ReactNode;
 }
 
-const RouteProtection: React.FC<RouteProtectionProps> = ({ allowedUserTypes, children }) => {
+const RouteProtection: React.FC<RouteProtectionProps> = ({ allowedUserTypes, allowedRoles, deniedRedirect, children }) => {
   const { user, loading } = useUser();
 
   if (loading) {
@@ -26,6 +30,12 @@ const RouteProtection: React.FC<RouteProtectionProps> = ({ allowedUserTypes, chi
   let userType = user.userType;
   const isGuest = user.isGuest || user.role === 'guest';
   if (isGuest) userType = 'gestionnaire';
+
+  // Rôle exact exigé : un compte dont le rôle a été changé garde parfois l'ancien user_type
+  // 'admin' — ce contrôle l'empêche d'ouvrir l'espace admin avec un rôle qui ne le permet plus.
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
+    return <Navigate to={deniedRedirect || '/dashboard'} replace />;
+  }
 
   if (allowedUserTypes.includes(userType) || (user.role === 'admin' && allowedUserTypes.includes('admin'))) {
     return <>{children}</>;
