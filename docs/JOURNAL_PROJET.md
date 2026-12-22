@@ -2434,3 +2434,17 @@ Mis à jour automatiquement après chaque tâche.
   - **Serveur inchangé** : la lecture et l'écriture des réglages étaient correctes ; seul le moment de l'envoi posait problème.
 - **Problèmes rencontrés** : aucun. Vérifié en navigateur sur la base locale : clic OFF puis actualisation = reste OFF, clic ON puis actualisation = reste ON ; `tsc` OK.
 - **Remplace / modifie** : corrige un défaut d'interface de T-134.
+
+### T-137 : Maintenance et invitation d'équipe regroupées dans « Plateforme »
+- **Date** : 2026-12-22
+- **Statut** : Terminée
+- **Type** : Refactorisation
+- **Description** : Le bloc « mode maintenance » (bascule + programmation) quitte l'en-tête de la Vue d'ensemble et le bouton « Inviter un membre de l'équipe » quitte la liste des utilisateurs. Les deux deviennent des cartes de la rubrique « Plateforme », réservée à l'administrateur.
+- **Fichiers touchés** : `frontend/src/components/admin/MaintenanceCard.tsx`, `frontend/src/components/admin/TeamInviteCard.tsx` (nouveaux), `frontend/src/pages/admin/AdminSettings.tsx`, `frontend/src/pages/admin/AdminDashboard.tsx`, `frontend/src/pages/admin/AdminUsers.tsx`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Composants autonomes** : la logique est reprise à l'identique (mêmes routes, enregistrement au clic, retour arrière si le serveur refuse), seul l'emplacement change ; aucune route ni règle d'accès backend modifiée.
+  - **Un seul contrôle de maintenance** : la page Plateforme portait un ancien état « maintenance » sans interrupteur à l'écran, enregistré par « Sauvegarder ». Il est supprimé pour éviter deux sources de vérité ; « Sauvegarder » ne touche plus à la maintenance.
+  - **Panneau de programmation dans la carte** (et non en bulle flottante) : plus fiable sur mobile.
+  - La direction ne voit ni la maintenance ni l'invitation (comme avant).
+- **Problèmes rencontrés** : aucun en production de code. Vérifié en navigateur sur la base locale : blocs absents des anciennes pages, présents dans Plateforme ; maintenance ON/OFF persistante après actualisation (le site public répond 503 pendant la maintenance) ; programmation puis annulation ; création d'une invitation ; mobile 390 px sans défilement horizontal ; direction : rien de visible, Plateforme refusée ; 0 erreur JavaScript ; `tsc` OK ; lint : aucune erreur nouvelle (celles restantes sont antérieures).
+- **Remplace / modifie** : termine la restructuration de T-135 (point « pas encore fait »).
