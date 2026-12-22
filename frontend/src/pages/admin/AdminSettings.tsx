@@ -77,6 +77,29 @@ const AdminSettings: React.FC = () => {
 
   useEffect(() => { fetchSettings(); }, []);
 
+  // Les deux interrupteurs d'inscription s'enregistrent AU CLIC (et non via « Sauvegarder »).
+  // POURQUOI : ils ont un effet immédiat sur la plateforme ; auparavant, un clic suivi d'une
+  // actualisation sans « Sauvegarder » rechargeait l'ancienne valeur et l'interrupteur semblait
+  // « se désactiver tout seul ». Mise à jour optimiste + retour arrière si le serveur refuse.
+  const toggleSetting = async (
+    field: 'allowRegistration' | 'requireEmailVerification',
+    key: 'allow_registration' | 'require_email_verification',
+    value: boolean,
+  ) => {
+    const previous = platform[field];
+    setPlatform(p => ({ ...p, [field]: value }));
+    try {
+      await apiCall<{ message: string }>(`${API_URL}/admin/settings`, {
+        method: 'PUT',
+        body: JSON.stringify({ settings: { [key]: value.toString() } }),
+      });
+      toast.success(value ? 'Réglage activé.' : 'Réglage désactivé.');
+    } catch (error: any) {
+      setPlatform(p => ({ ...p, [field]: previous }));
+      toast.error(error.message || "Le réglage n'a pas pu être enregistré.");
+    }
+  };
+
   const saveSettings = async () => {
     setSaving(true);
     try {
@@ -158,7 +181,7 @@ const AdminSettings: React.FC = () => {
                 type="checkbox"
                 className="toggle toggle-primary mt-1"
                 checked={platform.allowRegistration}
-                onChange={(e) => setPlatform({ ...platform, allowRegistration: e.target.checked })}
+                onChange={(e) => toggleSetting('allowRegistration', 'allow_registration', e.target.checked)}
               />
             </label>
             <label className="flex items-start justify-between gap-4 cursor-pointer">
@@ -173,7 +196,7 @@ const AdminSettings: React.FC = () => {
                 type="checkbox"
                 className="toggle toggle-primary mt-1"
                 checked={platform.requireEmailVerification}
-                onChange={(e) => setPlatform({ ...platform, requireEmailVerification: e.target.checked })}
+                onChange={(e) => toggleSetting('requireEmailVerification', 'require_email_verification', e.target.checked)}
               />
             </label>
             <p className="text-xs text-base-content/50">
