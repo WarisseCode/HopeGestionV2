@@ -733,6 +733,88 @@ router.get('/subscriptions', async (req: AuthenticatedRequest, res: Response) =>
     }
 });
 
+// Synthèse des abonnements : de vrais indicateurs de suivi pour l'admin ET la direction (lecture seule).
+//
+// POURQUOI ces définitions (la base n'a ni facture ni échéance de paiement, donc pas de « impayé »
+// au sens comptable) :
+//  - payants actifs      : abonnement `active`, plan payant (price > 0), non expiré ;
+//  - expirent sous 7/30 j : parmi eux, date de fin proche → à relancer avant coupure ;
+//  - expirés à renouveler : `active` mais date de fin dépassée sur un plan payant (la ligne n'est pas
+//                           basculée automatiquement : c'est exactement ce qu'il faut repérer) ;
+//  - en attente de paiement : l'abonné a lancé le paiement (`pending_payment`) sans le terminer, 30 derniers jours ;
+//  - paiements échoués    : `subscription_payments.status = 'failed'`, 30 derniers jours.
+// Les comptes de l'équipe sont exclus (ils n'ont pas d'abonnement).
+router.get('/subscriptions/overview', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const [counts, revenue, failed, followUp] = await Promise.all([
+            pool.query(`
+                SELECT
+                    COUNT(*) FILTER (WHERE s.status = 'active' AND p.price > 0
+                                       AND (s.end_date IS NULL OR s.end_date > NOW()))                         AS paying_active,
+                    COUNT(*) FILTER (WHERE s.status = 'active' AND p.price > 0
+                                       AND s.end_date > NOW() AND s.end_date <= NOW() + INTERVAL '7 days')     AS expiring_7,
+                    COUNT(*) FILTER (WHERE s.status = 'active' AND p.price > 0
+                                       AND s.end_date > NOW() AND s.end_date <= NOW() + INTERVAL '30 days')    AS expiring_30,
+                    COUNT(*) FILTER (WHERE s.status = 'active' AND p.price > 0
+                                       AND s.end_date IS NOT NULL AND s.end_date <= NOW())                     AS expired,
+                    COUNT(*) FILTER (WHERE s.status = 'pending_payment'
+                                       AND s.created_at >= NOW() - INTERVAL '30 days')                         AS pending_payment
+                FROM subscriptions s
+                JOIN plans p ON p.id = s.plan_id
+                JOIN users u ON u.id = s.user_id
+                WHERE u.role NOT IN ('admin', 'direction')`),
+            pool.query(`
+                SELECT
+                    COALESCE(SUM(amount) FILTER (WHERE COALESCE(payment_date, created_at) >= date_trunc('month', CURRENT_DATE)), 0) AS this_month,
+                    COALESCE(SUM(amount) FILTER (WHERE COALESCE(payment_date, created_at) >= date_trunc('month', CURRENT_DATE) - INTERVAL '1 month'
+                                                   AND COALESCE(payment_date, created_at) <  date_trunc('month', CURRENT_DATE)), 0) AS last_month
+                FROM subscription_payments
+                WHERE status = 'approved'`),
+            pool.query(`
+                SELECT COUNT(*) AS n FROM subscription_payments
+                WHERE status = 'failed' AND COALESCE(payment_date, created_at) >= NOW() - INTERVAL '30 days'`),
+            // À suivre : expirés d'abord, puis les plus proches de la fin ; 15 lignes suffisent pour agir.
+            pool.query(`
+                SELECT s.id, s.end_date AS expires_at, u.nom AS user_name, u.email AS user_email,
+                       CASE p.name WHEN 'pro' THEN 'Pro' WHEN 'enterprise' THEN 'Enterprise' ELSE p.display_name END AS plan_name,
+                       (s.end_date <= NOW()) AS is_expired
+                FROM subscriptions s
+                JOIN plans p ON p.id = s.plan_id
+                JOIN users u ON u.id = s.user_id
+                WHERE s.status = 'active' AND p.price > 0 AND s.end_date IS NOT NULL
+                  AND s.end_date <= NOW() + INTERVAL '30 days'
+                  AND u.role NOT IN ('admin', 'direction')
+                ORDER BY s.end_date ASC
+                LIMIT 15`),
+        ]);
+
+        const c = counts.rows[0] || {};
+        const n = (v: any) => parseInt(v, 10) || 0;
+        res.json({
+            payingActive: n(c.paying_active),
+            expiring7: n(c.expiring_7),
+            expiring30: n(c.expiring_30),
+            expired: n(c.expired),
+            pendingPayment: n(c.pending_payment),
+            failedPayments30d: n(failed.rows[0]?.n),
+            revenueThisMonth: parseFloat(revenue.rows[0]?.this_month) || 0,
+            revenueLastMonth: parseFloat(revenue.rows[0]?.last_month) || 0,
+            followUp: followUp.rows.map((r: any) => ({
+                id: r.id,
+                userName: r.user_name,
+                userEmail: r.user_email,
+                planName: r.plan_name,
+                expiresAt: r.expires_at,
+                expired: !!r.is_expired,
+            })),
+        });
+    } catch (error: any) {
+        // Pas de faux « tout à zéro » : une panne doit se voir.
+        console.error('Error fetching subscriptions overview:', error);
+        res.status(500).json({ message: "Erreur lors de la récupération de la synthèse des abonnements." });
+    }
+});
+
 // Assign a plan to a user
 router.post('/subscriptions/assign', validate(assignSubRules), async (req: AuthenticatedRequest, res: Response) => {
     const { userId, planId } = req.body;

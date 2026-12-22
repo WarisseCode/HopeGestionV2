@@ -17,6 +17,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
 import toast from 'react-hot-toast';
+import SubscriptionOverview from '../../components/admin/SubscriptionOverview';
 
 interface Plan {
   id: number;
@@ -66,9 +67,12 @@ const AdminSubscriptions: React.FC = () => {
   const [assignUserId, setAssignUserId] = useState('');
   const [assignPlanId, setAssignPlanId] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  // Fait recharger la synthèse en même temps que la liste (après attribution, annulation, actualisation).
+  const [overviewKey, setOverviewKey] = useState(0);
 
   const fetchData = async () => {
     setLoading(true);
+    setOverviewKey(k => k + 1);
     try {
       const data = await apiCall<{ plans: Plan[]; subscriptions: Subscription[]; stats: any[] }>(`${API_URL}/admin/subscriptions`);
       setPlans(data.plans || []);
@@ -145,6 +149,9 @@ const AdminSubscriptions: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Synthèse : santé des abonnements et comptes à relancer */}
+      <SubscriptionOverview reloadKey={overviewKey} />
 
       {/* Plans Overview */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
