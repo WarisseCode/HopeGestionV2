@@ -1,5 +1,5 @@
 // frontend/src/pages/admin/AdminAuditLogs.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Search, 
   RefreshCw, 
@@ -36,6 +36,60 @@ const formatUserName = (name: string | null): string => {
   return name;
 };
 
+// ── Période ───────────────────────────────────────────────────────────────
+type Period = 'all' | 'today' | '7d' | '30d' | 'custom';
+const PERIODS: { key: Period; label: string }[] = [
+  { key: 'all', label: 'Toute la période' },
+  { key: 'today', label: "Aujourd'hui" },
+  { key: '7d', label: '7 derniers jours' },
+  { key: '30d', label: '30 derniers jours' },
+  { key: 'custom', label: 'Dates choisies' },
+];
+
+/** Bornes [from, to[ en heure locale. `new Date(a, m, j)` = minuit local, alors que
+ *  `new Date('2026-12-22')` serait minuit UTC (décalage d'une heure au Bénin). */
+const periodBounds = (period: Period, fromDay: string, toDay: string): { from?: Date; to?: Date } => {
+  const now = new Date();
+  const daysAgo = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n);
+  const localDay = (day: string, plus = 0) => {
+    const [y, m, d] = day.split('-').map(Number);
+    return new Date(y, m - 1, d + plus);
+  };
+  if (period === 'today') return { from: daysAgo(0) };
+  if (period === '7d') return { from: daysAgo(6) }; // aujourd'hui compris
+  if (period === '30d') return { from: daysAgo(29) };
+  if (period === 'custom') {
+    return {
+      from: fromDay ? localDay(fromDay) : undefined,
+      to: toDay ? localDay(toDay, 1) : undefined, // le dernier jour est inclus en entier
+    };
+  }
+  return {};
+};
+
+// ── Raccourcis « À surveiller » (groupes définis côté serveur) ─────────────
+const WATCHES = [
+  { key: 'failed_logins', label: 'Connexions échouées' },
+  { key: 'denied', label: 'Accès refusés' },
+  { key: 'deletions', label: 'Suppressions' },
+  { key: 'maintenance', label: 'Maintenance' },
+];
+
+const LogDetails: React.FC<{ log: AuditLog }> = ({ log }) => (
+  <dl className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+    {[
+      ...describeDetails(log.details),
+      { label: 'Adresse IP', value: log.ip_address || '—' },
+      { label: 'Navigateur', value: log.user_agent || '—' },
+    ].map((line, i) => (
+      <div key={`${line.label}-${i}`} className="bg-base-100 rounded-lg p-2 min-w-0">
+        <dt className="text-base-content/60">{line.label}</dt>
+        <dd className="font-medium text-base-content/80 break-words">{line.value}</dd>
+      </div>
+    ))}
+  </dl>
+);
+
 const AdminAuditLogs: React.FC = () => {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [total, setTotal] = useState(0);
@@ -49,8 +103,31 @@ const AdminAuditLogs: React.FC = () => {
   const [availableActions, setAvailableActions] = useState<string[]>([]);
   const [availableModules, setAvailableModules] = useState<string[]>([]);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>('all');
+  const [fromDay, setFromDay] = useState('');
+  const [toDay, setToDay] = useState('');
+  const [watch, setWatch] = useState<string | null>(null);
+  const [watchCounts, setWatchCounts] = useState<Record<string, number> | null>(null);
+  // Numéro de la dernière demande : une réponse lente ne doit pas écraser une plus récente.
+  const lastRequest = useRef(0);
+
+  const invalidRange = period === 'custom' && !!fromDay && !!toDay && fromDay > toDay;
+  const hasFilters = !!searchQuery || actionFilter !== 'all' || moduleFilter !== 'all' || period !== 'all' || !!watch;
+
+  const resetFilters = () => {
+    setSearchQuery(''); setActionFilter('all'); setModuleFilter('all');
+    setPeriod('all'); setFromDay(''); setToDay(''); setWatch(null);
+  };
+  // Un raccourci repart d'une liste non filtrée (hors période) : le nombre affiché sur le
+  // bouton est ainsi exactement le nombre de lignes obtenues.
+  const toggleWatch = (key: string) => {
+    setSearchQuery(''); setActionFilter('all'); setModuleFilter('all');
+    setWatch(watch === key ? null : key);
+  };
 
   const fetchLogs = async (p = page) => {
+    if (invalidRange) return;
+    const request = ++lastRequest.current;
     setLoading(true);
     setLoadError(false);
     try {
@@ -60,9 +137,15 @@ const AdminAuditLogs: React.FC = () => {
       if (searchQuery) params.set('search', searchQuery);
       if (actionFilter !== 'all') params.set('action', actionFilter);
       if (moduleFilter !== 'all') params.set('module', moduleFilter);
+      if (watch) params.set('watch', watch);
+      const { from, to } = periodBounds(period, fromDay, toDay);
+      if (from) params.set('from', from.toISOString());
+      if (to) params.set('to', to.toISOString());
 
-      const data = await apiCall<{ logs: AuditLog[]; total: number; totalPages: number; page: number; filters?: { actions: string[]; modules: string[] } }>(`${API_URL}/admin/audit-logs?${params}`);
+      const data = await apiCall<{ logs: AuditLog[]; total: number; totalPages: number; page: number; watchCounts?: Record<string, number> | null; filters?: { actions: string[]; modules: string[] } }>(`${API_URL}/admin/audit-logs?${params}`);
+      if (request !== lastRequest.current) return;
       setLogs(data.logs || []);
+      setWatchCounts(data.watchCounts || null);
       setTotal(data.total || 0);
       setTotalPages(data.totalPages || 0);
       setPage(data.page || 1);
@@ -71,19 +154,37 @@ const AdminAuditLogs: React.FC = () => {
         setAvailableModules(data.filters.modules || []);
       }
     } catch (error) {
+      if (request !== lastRequest.current) return;
       console.error('Error fetching audit logs:', error);
       setLoadError(true); // une panne ne doit pas s'afficher comme « Aucune activité »
     } finally {
-      setLoading(false);
+      if (request === lastRequest.current) setLoading(false);
     }
   };
 
-  useEffect(() => { fetchLogs(1); }, [searchQuery, actionFilter, moduleFilter]);
+  useEffect(() => { fetchLogs(1); }, [searchQuery, actionFilter, moduleFilter, period, fromDay, toDay, watch]);
 
   const goToPage = (newPage: number) => {
     setPage(newPage);
     fetchLogs(newPage);
   };
+
+  // Partagés par les cartes (mobile) et le tableau (ordinateur).
+  const errorState = (
+    <div className="text-center py-12 px-4">
+      <p className="font-medium text-error">Le journal n'a pas pu être chargé.</p>
+      <button onClick={() => fetchLogs(page)} className="btn btn-sm btn-outline mt-3">Réessayer</button>
+    </div>
+  );
+  const emptyState = (
+    <div className="text-center py-12 px-4 text-base-content/60">
+      <Activity size={36} className="mx-auto mb-2 opacity-30" />
+      <p className="font-medium">Aucune activité trouvée</p>
+      <p className="text-sm mt-1">
+        {hasFilters ? 'Aucune action ne correspond à ces filtres.' : 'Les événements apparaîtront ici au fur et à mesure'}
+      </p>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -95,7 +196,7 @@ const AdminAuditLogs: React.FC = () => {
             Historique des Activités
           </h1>
           <p className="text-base-content/60">
-            {loadError ? 'Journal indisponible' : `${total} événement${total > 1 ? 's' : ''} enregistré${total > 1 ? 's' : ''}`}
+            {loadError ? 'Journal indisponible' : `${total} événement${total > 1 ? 's' : ''} ${hasFilters ? 'trouvé' : 'enregistré'}${total > 1 ? 's' : ''}`}
           </p>
         </div>
         <button onClick={() => fetchLogs(page)} className="btn btn-sm btn-outline gap-1">
@@ -118,9 +219,10 @@ const AdminAuditLogs: React.FC = () => {
           </div>
 
           <select 
-            className="select select-bordered select-sm"
+            aria-label="Type d'activité"
+            className="select select-bordered select-sm w-full sm:w-auto"
             value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
+            onChange={(e) => { setActionFilter(e.target.value); setWatch(null); }}
           >
             <option value="all">Toutes les activités</option>
             {availableActions.map(a => (
@@ -129,7 +231,8 @@ const AdminAuditLogs: React.FC = () => {
           </select>
 
           <select 
-            className="select select-bordered select-sm"
+            aria-label="Section"
+            className="select select-bordered select-sm w-full sm:w-auto"
             value={moduleFilter}
             onChange={(e) => setModuleFilter(e.target.value)}
           >
@@ -138,12 +241,94 @@ const AdminAuditLogs: React.FC = () => {
               <option key={m} value={m}>{getModuleLabel(m)}</option>
             ))}
           </select>
+
+          <select
+            aria-label="Période"
+            className="select select-bordered select-sm w-full sm:w-auto"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value as Period)}
+          >
+            {PERIODS.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
+          </select>
+        </div>
+
+        {period === 'custom' && (
+          <div className="flex flex-wrap items-center gap-3 mt-3 text-sm">
+            <label className="flex items-center gap-2">
+              <span className="w-6">Du</span>
+              <input type="date" value={fromDay} max={toDay || undefined} onChange={(e) => setFromDay(e.target.value)} className="input input-bordered input-sm" />
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="w-6">au</span>
+              <input type="date" value={toDay} min={fromDay || undefined} onChange={(e) => setToDay(e.target.value)} className="input input-bordered input-sm" />
+            </label>
+            {invalidRange && <p role="alert" className="text-error text-xs">La date de début est après la date de fin.</p>}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-base-200">
+          <span className="text-xs font-semibold text-base-content/60 w-full sm:w-auto sm:mr-1">À surveiller</span>
+          {WATCHES.map(w => {
+            const count = watchCounts?.[w.key];
+            return (
+              <button
+                key={w.key}
+                type="button"
+                aria-pressed={watch === w.key}
+                onClick={() => toggleWatch(w.key)}
+                className={`btn btn-sm rounded-full font-medium ${watch === w.key ? 'btn-primary' : 'btn-outline border-base-300'}`}
+              >
+                {w.label}
+                {count !== undefined && <span className="tabular-nums opacity-70">{count}</span>}
+              </button>
+            );
+          })}
+          {hasFilters && (
+            <button type="button" onClick={resetFilters} className="btn btn-sm btn-ghost">Effacer les filtres</button>
+          )}
         </div>
       </div>
 
       {/* Table */}
       <div className="bg-base-100 rounded-2xl shadow-sm border border-base-200 overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Sous 1280 px (menu latéral compris) : une carte par action, sans défilement horizontal */}
+        <div className="xl:hidden" data-testid="audit-cards">
+          {loading ? (
+            <div className="p-4 space-y-3">
+              {Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-16 bg-base-200 rounded animate-pulse" />)}
+            </div>
+          ) : loadError ? errorState : logs.length === 0 ? emptyState : (
+            <ul className="divide-y divide-base-200">
+              {logs.map(log => {
+                const info = getActionLabel(log.action);
+                const isExpanded = expandedRow === log.id;
+                return (
+                  <li key={log.id}>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedRow(isExpanded ? null : log.id)}
+                      className="w-full text-left p-4 flex items-start gap-3"
+                    >
+                      <span className="flex-1 min-w-0">
+                        <span className={`block font-semibold text-sm leading-snug ${info.tone}`}>{info.label}</span>
+                        <span className="block text-sm mt-1 break-words">{formatUserName(log.user_name)}</span>
+                        <span className="block text-xs text-base-content/60 mt-1 tabular-nums">
+                          <time dateTime={log.created_at}>{formatDateTime(log.created_at)}</time>
+                          {log.module && ` • ${getModuleLabel(log.module)}`}
+                        </span>
+                      </span>
+                      {isExpanded ? <ChevronUp size={18} className="shrink-0 mt-0.5" /> : <ChevronDown size={18} className="shrink-0 mt-0.5" />}
+                    </button>
+                    {isExpanded && <div className="bg-base-200/30 px-4 py-3"><LogDetails log={log} /></div>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="hidden xl:block overflow-x-auto">
           <table className="table w-full">
             <thead>
               <tr className="text-xs uppercase tracking-wider">
@@ -160,20 +345,9 @@ const AdminAuditLogs: React.FC = () => {
                   <tr key={i}><td colSpan={5}><div className="h-8 bg-base-200 rounded animate-pulse" /></td></tr>
                 ))
               ) : loadError ? (
-                <tr>
-                  <td colSpan={5} className="text-center py-12">
-                    <p className="font-medium text-error">Le journal n'a pas pu être chargé.</p>
-                    <button onClick={() => fetchLogs(page)} className="btn btn-sm btn-outline mt-3">Réessayer</button>
-                  </td>
-                </tr>
+                <tr><td colSpan={5}>{errorState}</td></tr>
               ) : logs.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="text-center py-12 text-base-content/60">
-                    <Activity size={36} className="mx-auto mb-2 opacity-30" />
-                    <p className="font-medium">Aucune activité trouvée</p>
-                    <p className="text-sm mt-1">Les événements apparaîtront ici au fur et à mesure</p>
-                  </td>
-                </tr>
+                <tr><td colSpan={5}>{emptyState}</td></tr>
               ) : (
                 logs.map((log, index) => {
                   const info = getActionLabel(log.action);
@@ -196,13 +370,14 @@ const AdminAuditLogs: React.FC = () => {
                         <td>
                           <span className="font-medium text-sm">{formatUserName(log.user_name)}</span>
                         </td>
-                        <td className="min-w-[210px]">
+                        <td className="min-w-[170px]">
                           <span className={`font-semibold text-[13px] whitespace-normal leading-tight ${info.tone}`}>
                             {info.label}
                           </span>
                         </td>
                         <td className="text-sm text-base-content/60">{getModuleLabel(log.module)}</td>
-                        <td className="text-xs text-base-content/60 max-w-[280px]">
+                        {/* w-full + max-w-0 : prend la place restante et tronque, au lieu d'élargir le tableau */}
+                        <td className="text-xs text-base-content/60 w-full max-w-0 min-w-[180px]">
                           <div className="flex items-center gap-2">
                             <span className="truncate flex-1">
                               {details.length > 0 ? details.map(l => `${l.label} : ${l.value}`).join(' • ') : '—'}
@@ -224,18 +399,7 @@ const AdminAuditLogs: React.FC = () => {
                       {isExpanded && (
                         <tr>
                           <td colSpan={5} className="bg-base-200/30 px-6 py-3">
-                            <dl className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-                              {[
-                                ...details,
-                                { label: 'Adresse IP', value: log.ip_address || '—' },
-                                { label: 'Navigateur', value: log.user_agent || '—' },
-                              ].map((line, i) => (
-                                <div key={`${line.label}-${i}`} className="bg-base-100 rounded-lg p-2 min-w-0">
-                                  <dt className="text-base-content/60">{line.label}</dt>
-                                  <dd className="font-medium text-base-content/80 break-words">{line.value}</dd>
-                                </div>
-                              ))}
-                            </dl>
+                            <LogDetails log={log} />
                           </td>
                         </tr>
                       )}
@@ -249,7 +413,7 @@ const AdminAuditLogs: React.FC = () => {
 
         {/* Pagination */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between px-6 py-4 border-t border-base-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-4 border-t border-base-200">
             <p className="text-sm text-base-content/50">
               Page {page} sur {totalPages} ({total} événements)
             </p>

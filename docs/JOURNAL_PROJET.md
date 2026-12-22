@@ -2474,3 +2474,13 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : La colonne `created_at` porte son fuseau (`TIMESTAMPTZ`) : l'heure est convertie dans le fuseau de l'appareil qui consulte. Les libellés et le format de date sont dans un seul fichier, partagé par les deux écrans. Les anciens libellés retirés ne correspondent à aucune action écrite dans le code actuel ni dans l'historique git ; une action inconnue s'affiche sous son nom technique. Un test échoue si une action écrite en dur n'a pas de libellé. L'auteur est retrouvé à la lecture (via `user_id`, sinon l'email des détails), donc les anciennes lignes en profitent sans modifier le journal. `GET /admin/audit-logs` renvoie 500 en cas de panne.
 - **Problèmes rencontrés** : La désactivation de la maintenance par code de secours n'était jamais journalisée : le détail était un texte brut, refusé par la colonne JSONB, et l'erreur était avalée. Corrigé et vérifié ; les coupures passées ne peuvent pas être retrouvées.
 - **Remplace / modifie** : —
+
+### T-140 : Page Activité — filtre par période, raccourcis « À surveiller », cartes sur mobile
+- **Date** : 2026-12-22
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Le journal se filtre par période (aujourd'hui, 7 ou 30 derniers jours, dates choisies). Quatre raccourcis avec compteur montrent en un clic les connexions échouées, les accès refusés, les suppressions et la maintenance. Sous 1280 px de large, chaque action s'affiche en carte, sans défilement horizontal.
+- **Fichiers touchés** : `backend/routes/adminRoutes.ts`, `frontend/src/pages/admin/AdminAuditLogs.tsx`, `backend/tests/routes/admin.auditJournal.test.ts` (+7 tests)
+- **Décisions & justifications** : Filtrage côté serveur, car la liste est paginée. Les bornes sont calculées par le navigateur : « aujourd'hui » commence à minuit heure locale. Une période ou un raccourci invalide renvoie 400 au lieu d'être ignoré. Les compteurs suivent la période et masquent les actions des administrateurs à la direction ; s'ils échouent, aucun nombre n'est affiché (pas de faux 0). Un raccourci efface les autres filtres, sauf la période, pour que son nombre corresponde à la liste. Par défaut, toute la période reste affichée.
+- **Problèmes rencontrés** : À 1280 px, le tableau livré en T-139 débordait et cachait la flèche de détail ; la colonne Détails occupe maintenant la place restante. Une réponse lente pouvait écraser une réponse plus récente : seule la dernière demande est prise en compte.
+- **Remplace / modifie** : complète T-139
