@@ -16,6 +16,7 @@ import toast from 'react-hot-toast';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
 import LoginAlerts from '../../components/admin/LoginAlerts';
+import { useListFetch } from '../../hooks/useListFetch';
 import { describeDetails, formatDateTime, getActionLabel, getModuleLabel } from '../../utils/auditLabels';
 
 interface AuditLog {
@@ -238,7 +239,7 @@ const AdminAuditLogs: React.FC = () => {
     }
   };
 
-  useEffect(() => { fetchLogs(1); }, [searchQuery, actionFilter, moduleFilter, period, fromDay, toDay, watch]);
+  useListFetch(() => fetchLogs(1), searchQuery, [actionFilter, moduleFilter, period, fromDay, toDay, watch].join('|'));
 
   const goToPage = (newPage: number) => {
     setPage(newPage);

@@ -79,10 +79,26 @@ const isDirection = (req: AuthenticatedRequest) => req.userRole === 'direction';
 // POURQUOI : AuditService écrit 'System/Unknown' quand l'appelant ne fournit pas de nom, ce qui
 // est le cas des connexions (la majorité des lignes). L'auteur est pourtant connu par user_id ;
 // à défaut (compte supprimé depuis), l'email est souvent dans details. NULL = vraiment inconnu.
+//
+// La conversion se fait sur user_id (texte), PAS sur users.id : `users.id::text = ...` empêche
+// d'utiliser la clé primaire et relit toute la table des comptes à chaque ligne. Le CASE évite
+// une erreur de conversion sur un ancien user_id non numérique.
 const auditActorSql = (alias: string): string => `COALESCE(
     NULLIF(${alias}.user_name, 'System/Unknown'),
-    (SELECT au.email FROM users au WHERE au.id::text = ${alias}.user_id),
+    (SELECT au.email FROM users au
+      WHERE au.id = CASE WHEN ${alias}.user_id ~ '^[0-9]{1,9}$' THEN ${alias}.user_id::int END),
     ${alias}.details->>'email')`;
+
+// Même recherche d'auteur, écrite pour un FILTRE : les comptes correspondants sont trouvés une
+// seule fois, au lieu d'une sous-requête par ligne du journal. L'email du détail ne compte que si
+// l'auteur est introuvable, comme ci-dessus : sinon on trouverait des lignes par leur cible.
+const auditActorMatchSql = (param: string): string => `(
+    NULLIF(user_name, 'System/Unknown') ILIKE ${param}
+    OR (NULLIF(user_name, 'System/Unknown') IS NULL AND (
+        user_id IN (SELECT id::text FROM users WHERE email ILIKE ${param})
+        OR (details->>'email' ILIKE ${param} AND NOT EXISTS (
+            SELECT 1 FROM users au
+             WHERE au.id = CASE WHEN user_id ~ '^[0-9]{1,9}$' THEN user_id::int END)))))`;
 
 // ── Journal : raccourcis « À surveiller » ─────────────────────────────────
 // Listes fermées, définies ici : le client n'envoie qu'un nom de groupe, et les compteurs
@@ -303,12 +319,8 @@ router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const { search, role, status, verified, provider } = req.query;
         
-        let query = `
-            SELECT id, nom, email, telephone, role, user_type, statut, created_at,
-                   is_verified, auth_provider, google_id, avatar_url, is_guest
-            FROM users 
-            WHERE 1=1
-        `;
+        // Filtre séparé du SELECT : il sert à la liste et au nombre de résultats.
+        let query = 'WHERE 1=1';
         const params: any[] = [];
         let paramIndex = 1;
 
@@ -349,15 +361,20 @@ router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
             paramIndex++;
         }
 
-        query += ` ORDER BY created_at DESC LIMIT 200`;
+        const result = await pool.query(`
+            SELECT id, nom, email, telephone, role, user_type, statut, created_at,
+                   is_verified, auth_provider, google_id, avatar_url, is_guest
+            FROM users ${query} ORDER BY created_at DESC LIMIT 200`, params);
+        // Nombre réel de résultats : la page doit pouvoir dire que la liste est coupée à 200.
+        const matchRes = await pool.query(`SELECT COUNT(*) FROM users ${query}`, params);
 
-        const result = await pool.query(query, params);
-        
+
         // Get total count for stats
         const countRes = await pool.query('SELECT COUNT(*) FROM users');
         
         res.json({ 
             users: result.rows,
+            matching: parseInt(matchRes.rows[0].count),
             total: parseInt(countRes.rows[0].count)
         });
 
@@ -567,11 +584,10 @@ router.get('/agencies', async (req: AuthenticatedRequest, res: Response) => {
                 m.phone,
                 m.avatar_url,
                 m.any_active,
-                (SELECT COUNT(*) FROM buildings b WHERE b.owner_id = o.id AND b.deleted_at IS NULL) as property_count,
-                (SELECT COUNT(*) FROM lots l JOIN buildings b ON l.building_id = b.id
-                  WHERE b.owner_id = o.id AND b.deleted_at IS NULL AND l.deleted_at IS NULL) as lot_count,
-                (SELECT COUNT(*) FROM tenants t WHERE t.owner_id = o.id AND t.deleted_at IS NULL) as client_count,
-                (SELECT COALESCE(SUM(p.montant), 0) FROM payments p WHERE p.owner_id = o.id) as total_revenue
+                COALESCE(bc.n, 0) as property_count,
+                COALESCE(lc.n, 0) as lot_count,
+                COALESCE(tc.n, 0) as client_count,
+                COALESCE(pc.total, 0) as total_revenue
             FROM owners o
             -- UNE ligne par agence, même avec plusieurs gestionnaires : une jointure directe
             -- répétait l'agence et comptait ses revenus plusieurs fois dans le total.
@@ -585,6 +601,15 @@ router.get('/agencies', async (req: AuthenticatedRequest, res: Response) => {
                 JOIN users u ON u.id = ou.user_id
                 WHERE ou.owner_id = o.id AND ou.role = 'gestionnaire' AND ou.is_active IS NOT FALSE
             ) m ON TRUE
+            -- Totaux calculés UNE fois pour toutes les agences, puis rattachés : quatre
+            -- sous-requêtes par agence prenaient près d'une seconde à 2 000 agences.
+            LEFT JOIN (SELECT owner_id, COUNT(*) AS n FROM buildings
+                        WHERE deleted_at IS NULL GROUP BY owner_id) bc ON bc.owner_id = o.id
+            LEFT JOIN (SELECT b.owner_id, COUNT(*) AS n FROM lots l JOIN buildings b ON l.building_id = b.id
+                        WHERE b.deleted_at IS NULL AND l.deleted_at IS NULL GROUP BY b.owner_id) lc ON lc.owner_id = o.id
+            LEFT JOIN (SELECT owner_id, COUNT(*) AS n FROM tenants
+                        WHERE deleted_at IS NULL GROUP BY owner_id) tc ON tc.owner_id = o.id
+            LEFT JOIN (SELECT owner_id, SUM(montant) AS total FROM payments GROUP BY owner_id) pc ON pc.owner_id = o.id
             ORDER BY o.created_at DESC
         `;
 
@@ -757,7 +782,7 @@ router.get('/subscriptions', async (req: AuthenticatedRequest, res: Response) =>
 
     } catch (error: any) {
         console.error('Error fetching subscriptions:', error);
-        res.json({ plans: [], subscriptions: [], stats: [] });
+        res.status(500).json({ message: 'Erreur lors de la récupération des abonnements.' });
     }
 });
 
@@ -1001,7 +1026,7 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
         }
         if (search) {
             // Même expression que l'auteur affiché : ce qu'on voit à l'écran doit être trouvable.
-            where += ` AND (${auditActorSql('audit_logs')} ILIKE $${paramIndex} OR action ILIKE $${paramIndex} OR ip_address ILIKE $${paramIndex})`;
+            where += ` AND (${auditActorMatchSql(`$${paramIndex}`)} OR action ILIKE $${paramIndex} OR ip_address ILIKE $${paramIndex})`;
             params.push(`%${search}%`);
             paramIndex++;
         }

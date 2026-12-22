@@ -147,3 +147,21 @@ describe('agences (T-142)', () => {
         expect(res.body.agencies[0]).not.toHaveProperty('rating');
     });
 });
+
+describe('listes longues et pannes (T-143)', () => {
+    it('comptes : renvoie le nombre réel de résultats, avec les mêmes filtres que la liste', async () => {
+        q.mockResolvedValueOnce({ rows: [{ id: 1 }] })
+            .mockResolvedValueOnce({ rows: [{ count: '4321' }] })
+            .mockResolvedValueOnce({ rows: [{ count: '5000' }] });
+        const res = await request(app).get('/api/admin/users?search=awa').set(auth('direction'));
+        expect(res.body).toMatchObject({ matching: 4321, total: 5000 });
+        const [list, count] = q.mock.calls.slice(-3);
+        expect(String(count![0])).toContain("role <> 'admin'");
+        expect(count![1]).toEqual(list![1]);
+    });
+
+    it('abonnements en panne : 500, pas une liste vide', async () => {
+        q.mockRejectedValueOnce(new Error('db down'));
+        expect((await request(app).get('/api/admin/subscriptions').set(auth('admin'))).status).toBe(500);
+    });
+});

@@ -32,8 +32,16 @@ it('panne de base : 500, jamais un faux journal vide', async () => {
 it('la recherche porte sur l\'auteur résolu (celui affiché), pas sur « System/Unknown »', async () => {
     await request(app).get('/api/admin/audit-logs?search=awa').set(auth);
     const count = q.mock.calls.find(c => String(c[0]).startsWith('SELECT COUNT(*) FROM audit_logs'))!;
-    expect(count[0]).toMatch(/NULLIF\(audit_logs\.user_name, 'System\/Unknown'\)[\s\S]*ILIKE \$1/);
+    expect(count[0]).toMatch(/NULLIF\(user_name, 'System\/Unknown'\) ILIKE \$1/);
+    expect(count[0]).toMatch(/user_id IN \(SELECT id::text FROM users WHERE email ILIKE \$1\)/);
     expect(count[1]).toEqual(['%awa%']);
+});
+
+it('l\'auteur est cherché par clé primaire, jamais en convertissant users.id (T-143)', async () => {
+    await request(app).get('/api/admin/audit-logs').set(auth);
+    const all = q.mock.calls.map(c => String(c[0])).join('\n');
+    expect(all).not.toContain('au.id::text');
+    expect(all).toContain('audit_logs.user_id::int');
 });
 
 it('fil d\'activité : renvoie l\'action brute et la date exacte', async () => {

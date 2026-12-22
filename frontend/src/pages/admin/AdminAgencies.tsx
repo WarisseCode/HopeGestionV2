@@ -30,11 +30,15 @@ interface Agency {
   avatarUrl?: string;
 }
 
+// Cartes affichées par lot : dessiner des milliers de cartes d'un coup fige la page.
+const PAGE_SIZE = 24;
+
 const AdminAgencies: React.FC = () => {
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [visible, setVisible] = useState(PAGE_SIZE);
 
   const loadAgencies = async () => {
     setLoading(true);
@@ -113,7 +117,7 @@ const AdminAgencies: React.FC = () => {
             type="text"
             placeholder="Rechercher par nom d'agence, gestionnaire ou code..."
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => { setSearchQuery(e.target.value); setVisible(PAGE_SIZE); }}
             className="input input-bordered input-sm w-full pl-9"
           />
         </div>
@@ -136,12 +140,12 @@ const AdminAgencies: React.FC = () => {
             <p className="font-medium">Aucune agence trouvée</p>
           </div>
         ) : (
-          filteredAgencies.map((agency, index) => (
+          filteredAgencies.slice(0, visible).map((agency, index) => (
             <motion.div
               key={agency.id}
               initial={{ opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: index * 0.05 }}
+              transition={{ delay: (index % PAGE_SIZE) * 0.02 }}
             >
               <div className="h-full bg-base-100 rounded-2xl p-5 shadow-sm border border-base-200 hover:shadow-md transition-all duration-300 group">
                 {/* Header */}
@@ -203,6 +207,13 @@ const AdminAgencies: React.FC = () => {
           ))
         )}
       </div>
+      {!loading && filteredAgencies.length > visible && (
+        <div className="text-center">
+          <button onClick={() => setVisible(v => v + PAGE_SIZE)} className="btn btn-sm btn-outline">
+            Afficher plus ({filteredAgencies.length - visible} restantes)
+          </button>
+        </div>
+      )}
     </div>
   );
 };
