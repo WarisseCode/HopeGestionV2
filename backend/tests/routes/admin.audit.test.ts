@@ -154,12 +154,12 @@ describe('admin — abonnements & paramètres tracés', () => {
 
     it('configuration : journalise les anciennes valeurs', async () => {
         q.mockResolvedValueOnce({ rows: [] })                                        // CREATE TABLE
-         .mockResolvedValueOnce({ rows: [{ key: 'platform_name', value: 'Old' }] }); // anciennes valeurs
+         .mockResolvedValueOnce({ rows: [{ key: 'allow_registration', value: 'true' }] }); // anciennes valeurs
         const res = await request(app).put('/api/admin/settings').set('Authorization', `Bearer ${token()}`)
-            .send({ settings: { platform_name: 'New' } });
+            .send({ settings: { allow_registration: 'false' } });
         expect(res.status).toBe(200);
         const d = JSON.parse(auditInserts()[0][1][5]);
-        expect(d.before.platform_name).toBe('Old');
-        expect(d.after.platform_name).toBe('New');
+        expect(d.before.allow_registration).toBe('true');
+        expect(d.after.allow_registration).toBe('false');
     });
 });

@@ -61,8 +61,14 @@ describe('réglages de plateforme', () => {
     it('GET : seuls les réglages qui fonctionnent sont exposés', async () => {
         const res = await request(app).get('/api/admin/settings').set(auth('admin'));
         expect(res.status).toBe(200);
-        expect(Object.keys(res.body.platform).sort()).toEqual(
-            ['allowRegistration', 'description', 'maintenanceMode', 'name', 'requireEmailVerification']);
+        expect(Object.keys(res.body.platform).sort()).toEqual(['allowRegistration', 'requireEmailVerification']);
+    });
+
+    it('GET : table absente → valeurs par défaut ; vraie panne → 500, jamais de faux réglages (T-142)', async () => {
+        q.mockRejectedValueOnce(Object.assign(new Error('no table'), { code: '42P01' }));
+        expect((await request(app).get('/api/admin/settings').set(auth('admin'))).body.platform.allowRegistration).toBe(true);
+        q.mockRejectedValueOnce(new Error('db down'));
+        expect((await request(app).get('/api/admin/settings').set(auth('admin'))).status).toBe(500);
     });
 
     it('PUT : liste blanche, clés inconnues ignorées, cache invalidé', async () => {
@@ -128,5 +134,16 @@ describe('comptes admin masqués à la direction', () => {
     it('fiche d\'un compte ordinaire : visible pour la direction', async () => {
         q.mockResolvedValueOnce({ rows: [{ id: 5, nom: 'Bob', role: 'gestionnaire' }] });
         expect((await request(app).get('/api/admin/users/5').set(auth('direction'))).status).toBe(200);
+    });
+});
+
+describe('agences (T-142)', () => {
+    it('statut selon les gestionnaires, sans note inventée', async () => {
+        const row = { id: 1, agency_name: 'A', property_count: '2', lot_count: '3', client_count: '1', total_revenue: '5000' };
+        q.mockResolvedValueOnce({ rows: [{ ...row, any_active: true }, { ...row, any_active: false }, { ...row, any_active: null }] });
+        const res = await request(app).get('/api/admin/agencies').set(auth('admin'));
+        expect(res.body.agencies.map((a: any) => a.status)).toEqual(['active', 'inactive', 'unassigned']);
+        expect(res.body.agencies[0]).toMatchObject({ propertyCount: 2, lotCount: 3, clientCount: 1, totalRevenue: 5000 });
+        expect(res.body.agencies[0]).not.toHaveProperty('rating');
     });
 });
