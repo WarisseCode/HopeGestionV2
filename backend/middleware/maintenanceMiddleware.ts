@@ -250,7 +250,9 @@ export const emergencyDisableMaintenance = async (req: Request, res: Response): 
                     'maintenance_mode',
                     null,
                     'emergency',
-                    'Maintenance désactivée via token de secours',
+                    // `details` est une colonne JSONB : un texte brut y est refusé par PostgreSQL. L'erreur
+                    // étant avalée ci-dessous, cette coupure d'urgence ne laissait aucune trace.
+                    JSON.stringify({ message: 'Maintenance désactivée via token de secours' }),
                     req.ip,
                 ]
             );

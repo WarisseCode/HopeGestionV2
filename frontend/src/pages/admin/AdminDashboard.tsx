@@ -29,6 +29,7 @@ import {
 } from 'recharts';
 import { API_URL } from '../../config';
 import { getToken } from '../../api/authApi';
+import { formatDateTime, getActionLabel } from '../../utils/auditLabels';
 
 interface StatsData {
   users: { total: number; active: number; thisMonth: number; trend: number };
@@ -50,6 +51,8 @@ interface ActivityItem {
   user: string;
   action: string;
   time: string;
+  rawAction: string;
+  createdAt: string;
   type: 'success' | 'warning' | 'error' | 'info';
   ip?: string;
 }
@@ -354,9 +357,9 @@ const AdminDashboard: React.FC = () => {
                   >
                     <div className={`mt-1.5 w-2 h-2 rounded-full flex-shrink-0 ${activityDot[item.type] || 'bg-teal-500'}`} />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium leading-tight">{item.action}</p>
+                      <p className="text-sm font-medium leading-tight">{getActionLabel(item.rawAction).label}</p>
                       <p className="text-xs text-base-content/50 mt-0.5 truncate">
-                        {item.user} • {item.time}
+                        {item.user} • {formatDateTime(item.createdAt)}
                       </p>
                     </div>
                   </motion.div>
