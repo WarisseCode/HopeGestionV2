@@ -951,7 +951,7 @@ router.post('/subscriptions/:id/cancel', validate([adminIdParam]), async (req: A
 // ==============================================
 router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
     try {
-        const { search, action, module: mod, from, to, watch, page = '1', limit = '50' } = req.query;
+        const { search, action, module: mod, from, to, watch, export: isExport, page = '1', limit = '50' } = req.query;
 
         // Refus explicite plutôt que filtre ignoré : une liste complète présentée comme
         // « filtrée » induirait en erreur.
@@ -1051,6 +1051,14 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
             console.error('Error counting watched activity:', e);
         }
 
+        // Un export fait sortir des emails et des adresses IP : on garde la trace de qui l'a fait.
+        if (isExport === '1') {
+            await logAdminAction(req, {
+                action: 'ADMIN_AUDIT_EXPORTED', entityType: 'audit_logs',
+                details: { rows: result.rows.length, search, watch, from, to, activity: action, section: mod },
+            });
+        }
+
         res.json({
             watchCounts,
             logs: result.rows,
@@ -1064,6 +1072,38 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
         console.error('Error fetching audit logs:', error);
         // Un journal de sécurité en panne ne doit pas ressembler à un journal vide.
         res.status(500).json({ message: "Erreur lors de la lecture du journal d'activité." });
+    }
+});
+
+// ── Connexions échouées à répétition (24 dernières heures) ─────────────────
+// Deux angles : un COMPTE visé (mot de passe deviné), une ADRESSE IP qui insiste (plusieurs
+// emails essayés). Seuil plus haut pour l'IP : un opérateur mobile ou un bureau partage
+// souvent une même adresse entre plusieurs personnes.
+const LOGIN_ALERT_ACCOUNT = 5;
+const LOGIN_ALERT_IP = 10;
+
+router.get('/audit-logs/login-alerts', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const hide = isDirection(req) ? `AND ${hideAdminActorsSql()}` : '';
+        const result = await pool.query(`
+            WITH failed AS (
+                SELECT LOWER(details->>'email') AS email, ip_address, created_at
+                FROM audit_logs
+                WHERE action = 'FAILED_LOGIN' AND created_at >= NOW() - INTERVAL '24 hours' ${hide}
+            ), alerts AS (
+                SELECT 'account' AS kind, email AS value, COUNT(*)::int AS attempts,
+                       COUNT(DISTINCT ip_address)::int AS others, MAX(created_at) AS last_at
+                FROM failed WHERE email IS NOT NULL GROUP BY email HAVING COUNT(*) >= $1
+                UNION ALL
+                SELECT 'ip', ip_address, COUNT(*)::int, COUNT(DISTINCT email)::int, MAX(created_at)
+                FROM failed WHERE ip_address IS NOT NULL GROUP BY ip_address HAVING COUNT(*) >= $2
+            )
+            SELECT * FROM alerts ORDER BY attempts DESC, last_at DESC LIMIT 10
+        `, [LOGIN_ALERT_ACCOUNT, LOGIN_ALERT_IP]);
+        res.json({ alerts: result.rows });
+    } catch (error: any) {
+        console.error('Error computing login alerts:', error);
+        res.status(500).json({ message: 'Erreur lors du contrôle des connexions.' });
     }
 });
 

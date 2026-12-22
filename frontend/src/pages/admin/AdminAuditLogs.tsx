@@ -7,11 +7,15 @@ import {
   ChevronRight,
   Activity,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Download
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
+import LoginAlerts from '../../components/admin/LoginAlerts';
 import { describeDetails, formatDateTime, getActionLabel, getModuleLabel } from '../../utils/auditLabels';
 
 interface AuditLog {
@@ -75,6 +79,40 @@ const WATCHES = [
   { key: 'maintenance', label: 'Maintenance' },
 ];
 
+// ── Export ────────────────────────────────────────────────────────────────
+const EXPORT_MAX = 10000;
+
+/** Cellule CSV. L'apostrophe devant = + - @ empêche Excel d'exécuter la valeur comme une
+ *  formule : l'email ou le navigateur sont saisis par le visiteur, donc non fiables. */
+const csvCell = (value: string): string => {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
+const downloadCsv = (rows: AuditLog[]) => {
+  const lines = [
+    ['Date', 'Heure', 'Utilisateur', 'Activité', 'Section', 'Détails', 'Adresse IP', 'Navigateur'],
+    ...rows.map(l => {
+      const d = new Date(l.created_at);
+      return [
+        d.toLocaleDateString('fr-FR'), d.toLocaleTimeString('fr-FR'), formatUserName(l.user_name),
+        getActionLabel(l.action).label, getModuleLabel(l.module),
+        describeDetails(l.details).map(x => `${x.label} : ${x.value}`).join(' | '),
+        l.ip_address || '', l.user_agent || '',
+      ];
+    }),
+  ].map(cells => cells.map(csvCell).join(';'));
+  // BOM : sans lui, Excel affiche mal les accents. Point-virgule : séparateur d'Excel en français.
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `journal-activite_${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+};
+
 const LogDetails: React.FC<{ log: AuditLog }> = ({ log }) => (
   <dl className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
     {[
@@ -110,6 +148,20 @@ const AdminAuditLogs: React.FC = () => {
   const [watchCounts, setWatchCounts] = useState<Record<string, number> | null>(null);
   // Numéro de la dernière demande : une réponse lente ne doit pas écraser une plus récente.
   const lastRequest = useRef(0);
+  const [exporting, setExporting] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  // Lien « Voir les essais » d'une alerte : applique les filtres portés par l'adresse.
+  // On suit location.key (et pas l'adresse) pour que recliquer le même lien refasse effet.
+  const location = useLocation();
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const linkedWatch = q.get('watch');
+    if (!linkedWatch || !WATCHES.some(w => w.key === linkedWatch)) return;
+    setActionFilter('all'); setModuleFilter('all'); setPeriod('all');
+    setWatch(linkedWatch);
+    setSearchQuery(q.get('search') || '');
+  }, [location.key, location.search]);
 
   const invalidRange = period === 'custom' && !!fromDay && !!toDay && fromDay > toDay;
   const hasFilters = !!searchQuery || actionFilter !== 'all' || moduleFilter !== 'all' || period !== 'all' || !!watch;
@@ -125,22 +177,46 @@ const AdminAuditLogs: React.FC = () => {
     setWatch(watch === key ? null : key);
   };
 
+  // Mêmes filtres pour l'écran et pour l'export : le fichier contient ce qu'on voit.
+  const filterParams = (p: number, limit: number): URLSearchParams => {
+    const params = new URLSearchParams({ page: String(p), limit: String(limit) });
+    if (searchQuery) params.set('search', searchQuery);
+    if (actionFilter !== 'all') params.set('action', actionFilter);
+    if (moduleFilter !== 'all') params.set('module', moduleFilter);
+    if (watch) params.set('watch', watch);
+    const { from, to } = periodBounds(period, fromDay, toDay);
+    if (from) params.set('from', from.toISOString());
+    if (to) params.set('to', to.toISOString());
+    return params;
+  };
+
+  const exportLogs = async () => {
+    setExporting(true);
+    try {
+      const params = filterParams(1, EXPORT_MAX);
+      params.set('export', '1');
+      const data = await apiCall<{ logs: AuditLog[]; total: number }>(`${API_URL}/admin/audit-logs?${params}`);
+      downloadCsv(data.logs);
+      if (data.total > data.logs.length) {
+        toast(`Export limité aux ${data.logs.length} actions les plus récentes sur ${data.total}. Choisissez une période pour le reste.`, { duration: 8000 });
+      } else {
+        toast.success(`${data.logs.length} action${data.logs.length > 1 ? 's' : ''} exportée${data.logs.length > 1 ? 's' : ''}`);
+      }
+    } catch (error) {
+      console.error('Error exporting audit logs:', error);
+      toast.error("L'export n'a pas pu être fait.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const fetchLogs = async (p = page) => {
     if (invalidRange) return;
     const request = ++lastRequest.current;
     setLoading(true);
     setLoadError(false);
     try {
-      const params = new URLSearchParams();
-      params.set('page', p.toString());
-      params.set('limit', '30');
-      if (searchQuery) params.set('search', searchQuery);
-      if (actionFilter !== 'all') params.set('action', actionFilter);
-      if (moduleFilter !== 'all') params.set('module', moduleFilter);
-      if (watch) params.set('watch', watch);
-      const { from, to } = periodBounds(period, fromDay, toDay);
-      if (from) params.set('from', from.toISOString());
-      if (to) params.set('to', to.toISOString());
+      const params = filterParams(p, 30);
 
       const data = await apiCall<{ logs: AuditLog[]; total: number; totalPages: number; page: number; watchCounts?: Record<string, number> | null; filters?: { actions: string[]; modules: string[] } }>(`${API_URL}/admin/audit-logs?${params}`);
       if (request !== lastRequest.current) return;
@@ -199,10 +275,17 @@ const AdminAuditLogs: React.FC = () => {
             {loadError ? 'Journal indisponible' : `${total} événement${total > 1 ? 's' : ''} ${hasFilters ? 'trouvé' : 'enregistré'}${total > 1 ? 's' : ''}`}
           </p>
         </div>
-        <button onClick={() => fetchLogs(page)} className="btn btn-sm btn-outline gap-1">
-          <RefreshCw size={14} /> Actualiser
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={exportLogs} disabled={exporting || loading || loadError || invalidRange || total === 0} className="btn btn-sm btn-outline gap-1">
+            <Download size={14} /> {exporting ? 'Export en cours…' : 'Exporter'}
+          </button>
+          <button onClick={() => { fetchLogs(page); setRefreshKey(k => k + 1); }} className="btn btn-sm btn-outline gap-1">
+            <RefreshCw size={14} /> Actualiser
+          </button>
+        </div>
       </div>
+
+      <LoginAlerts refreshKey={refreshKey} />
 
       {/* Filters */}
       <div className="bg-base-100 rounded-2xl p-4 shadow-sm border border-base-200">
