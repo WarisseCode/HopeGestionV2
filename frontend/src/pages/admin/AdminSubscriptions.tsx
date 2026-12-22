@@ -58,6 +58,9 @@ const PLAN_COLORS: Record<string, string> = {
   'Enterprise': 'from-amber-500 to-orange-600',
 };
 
+// Lignes affichées par lot : dessiner des milliers de lignes d'un coup fige la page.
+const PAGE_SIZE = 50;
+
 const AdminSubscriptions: React.FC = () => {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -67,6 +70,8 @@ const AdminSubscriptions: React.FC = () => {
   const [assignUserId, setAssignUserId] = useState('');
   const [assignPlanId, setAssignPlanId] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [failed, setFailed] = useState(false);
   // Fait recharger la synthèse en même temps que la liste (après attribution, annulation, actualisation).
   const [overviewKey, setOverviewKey] = useState(0);
 
@@ -75,10 +80,12 @@ const AdminSubscriptions: React.FC = () => {
     setOverviewKey(k => k + 1);
     try {
       const data = await apiCall<{ plans: Plan[]; subscriptions: Subscription[]; stats: any[] }>(`${API_URL}/admin/subscriptions`);
+      setFailed(false);
       setPlans(data.plans || []);
       setSubscriptions(data.subscriptions || []);
       setStats(data.stats || []);
     } catch (error) {
+      setFailed(true);
       console.error('Error fetching subscriptions:', error);
     } finally {
       setLoading(false);
@@ -235,7 +242,7 @@ const AdminSubscriptions: React.FC = () => {
               type="text"
               placeholder="Rechercher..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setSearchQuery(e.target.value); setVisible(PAGE_SIZE); }}
               className="input input-bordered input-sm w-full pl-8"
             />
           </div>
@@ -262,11 +269,11 @@ const AdminSubscriptions: React.FC = () => {
                 <tr>
                   <td colSpan={6} className="text-center py-12 text-base-content/60">
                     <CreditCard size={36} className="mx-auto mb-2 opacity-30" />
-                    <p>Aucun abonnement actif</p>
+                    <p>{failed ? 'Impossible de charger les abonnements. Cliquez sur « Actualiser ».' : 'Aucun abonnement actif'}</p>
                   </td>
                 </tr>
               ) : (
-                filteredSubs.map((sub) => {
+                filteredSubs.slice(0, visible).map((sub) => {
                   const isExpired = new Date(sub.expires_at) < new Date();
                   return (
                     <tr key={sub.id} className="hover:bg-base-200/30 transition-colors">
@@ -313,6 +320,13 @@ const AdminSubscriptions: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {!loading && filteredSubs.length > visible && (
+          <div className="text-center p-4 border-t border-base-200">
+            <button onClick={() => setVisible(v => v + PAGE_SIZE)} className="btn btn-sm btn-outline">
+              Afficher plus ({filteredSubs.length - visible} restants)
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Assign Modal */}

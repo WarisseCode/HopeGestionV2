@@ -1794,6 +1794,14 @@ const MIGRATIONS: Migration[] = [
             CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created_at ON audit_logs (action, created_at DESC);
         `
+    },
+    {
+        name: '074_tenants_owner_index',
+        // Seule table du parc sans index sur l'agence : compter les locataires de chaque agence
+        // relisait toute la table (page Agences : 2,5 s pour 2 000 agences et 30 000 locataires).
+        sql: `
+            CREATE INDEX IF NOT EXISTS idx_tenants_owner_id ON tenants (owner_id);
+        `
     }
 ];
 

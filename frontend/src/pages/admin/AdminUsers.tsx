@@ -1,5 +1,6 @@
 // frontend/src/pages/admin/AdminUsers.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
+import { useListFetch } from '../../hooks/useListFetch';
 import {
   Search,
   ShieldCheck,
@@ -59,6 +60,8 @@ const AdminUsers: React.FC = () => {
   const isDirection = currentUser?.role === 'direction';
   const [users, setUsers] = useState<User[]>([]);
   const [total, setTotal] = useState(0);
+  const [matching, setMatching] = useState(0); // résultats réels ; la liste est limitée à 200
+  const lastRequest = useRef(0); // une réponse lente ne doit pas écraser une plus récente
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -72,6 +75,7 @@ const AdminUsers: React.FC = () => {
   const [newRole, setNewRole] = useState('');
 
   const fetchUsers = async () => {
+    const request = ++lastRequest.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -81,10 +85,13 @@ const AdminUsers: React.FC = () => {
       if (verifiedFilter !== 'all') params.set('verified', verifiedFilter);
       if (providerFilter !== 'all') params.set('provider', providerFilter);
 
-      const data = await apiCall<{ users: any[]; total: number }>(`${API_URL}/admin/users?${params}`);
+      const data = await apiCall<{ users: any[]; total: number; matching?: number }>(`${API_URL}/admin/users?${params}`);
+      if (request !== lastRequest.current) return;
       setUsers(data.users || []);
+      setMatching(data.matching ?? (data.users || []).length);
       setTotal(data.total || 0);
     } catch (error) {
+      if (request !== lastRequest.current) return;
       console.error('Error fetching users:', error);
       toast.error('Erreur lors du chargement des utilisateurs');
     } finally {
@@ -92,7 +99,7 @@ const AdminUsers: React.FC = () => {
     }
   };
 
-  useEffect(() => { fetchUsers(); }, [searchQuery, roleFilter, statusFilter, verifiedFilter, providerFilter]);
+  useListFetch(fetchUsers, searchQuery, [roleFilter, statusFilter, verifiedFilter, providerFilter].join('|'));
 
   const executeAction = async (userId: number, action: string, value?: string, confirmEmail?: string) => {
     try {
@@ -356,6 +363,12 @@ const AdminUsers: React.FC = () => {
         emptyMessage="Aucun utilisateur trouvé"
         defaultSort={{ key: 'created', direction: 'desc' }}
       />
+
+      {!loading && matching > users.length && (
+        <p className="text-sm text-base-content/60 text-center">
+          Les {users.length} comptes les plus récents sont affichés, sur {matching} résultats. Précisez la recherche pour trouver les autres.
+        </p>
+      )}
 
       {/* User Detail Modal */}
       <AnimatePresence>
