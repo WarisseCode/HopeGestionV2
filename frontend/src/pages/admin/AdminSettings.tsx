@@ -15,11 +15,12 @@ import { motion } from 'framer-motion';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
 import toast from 'react-hot-toast';
+import MaintenanceCard from '../../components/admin/MaintenanceCard';
+import TeamInviteCard from '../../components/admin/TeamInviteCard';
 
 interface PlatformSettings {
   name: string;
   description: string;
-  maintenanceMode: boolean;
   allowRegistration: boolean;
   requireEmailVerification: boolean;
 }
@@ -42,7 +43,6 @@ const AdminSettings: React.FC = () => {
   const [platform, setPlatform] = useState<PlatformSettings>({
     name: 'HopeGestion',
     description: 'Plateforme de gestion immobilière',
-    maintenanceMode: false,
     allowRegistration: true,
     requireEmailVerification: true,
   });
@@ -52,22 +52,14 @@ const AdminSettings: React.FC = () => {
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  // Le mode maintenance réel vit dans system_settings (voir /admin/maintenance/*),
-  // pas dans admin_settings (table générique de cette page) — on le traque à part
-  // pour ne l'envoyer au bon endpoint que s'il a réellement changé.
-  const [initialMaintenanceMode, setInitialMaintenanceMode] = useState(false);
 
   const fetchSettings = async () => {
     setLoading(true);
     try {
-      const [data, maintenanceStatus] = await Promise.all([
-        apiCall<{ platform?: PlatformSettings; email?: EmailConfig; system?: SystemInfo }>(`${API_URL}/admin/settings`),
-        apiCall<{ enabled: boolean }>(`${API_URL}/admin/maintenance/status`),
-      ]);
-      if (data.platform) setPlatform({ ...data.platform, maintenanceMode: maintenanceStatus.enabled });
+      const data = await apiCall<{ platform?: PlatformSettings; email?: EmailConfig; system?: SystemInfo }>(`${API_URL}/admin/settings`);
+      if (data.platform) setPlatform(data.platform);
       if (data.email) setEmail(data.email);
       if (data.system) setSystem(data.system);
-      setInitialMaintenanceMode(maintenanceStatus.enabled);
     } catch (error) {
       console.error('Error fetching settings:', error);
     } finally {
@@ -103,27 +95,17 @@ const AdminSettings: React.FC = () => {
   const saveSettings = async () => {
     setSaving(true);
     try {
-      const calls: Promise<any>[] = [
-        apiCall<{ message: string }>(`${API_URL}/admin/settings`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            settings: {
-              platform_name: platform.name,
-              platform_description: platform.description,
-              allow_registration: platform.allowRegistration.toString(),
-              require_email_verification: platform.requireEmailVerification.toString(),
-            }
-          }),
+      await apiCall<{ message: string }>(`${API_URL}/admin/settings`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          settings: {
+            platform_name: platform.name,
+            platform_description: platform.description,
+            allow_registration: platform.allowRegistration.toString(),
+            require_email_verification: platform.requireEmailVerification.toString(),
+          }
         }),
-      ];
-      if (platform.maintenanceMode !== initialMaintenanceMode) {
-        calls.push(apiCall<{ message: string; enabled: boolean }>(`${API_URL}/admin/maintenance/toggle`, {
-          method: 'PUT',
-          body: JSON.stringify({ enabled: platform.maintenanceMode }),
-        }));
-      }
-      await Promise.all(calls);
-      setInitialMaintenanceMode(platform.maintenanceMode);
+      });
       toast.success('Paramètres sauvegardés avec succès.');
     } catch (error: any) {
       toast.error(error.message || 'Erreur réseau');
@@ -205,6 +187,12 @@ const AdminSettings: React.FC = () => {
           </div>
         </div>
       </motion.div>
+
+      {/* Maintenance et équipe : réglages sensibles, réservés à l'administrateur (cette page l'est déjà) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <MaintenanceCard />
+        <TeamInviteCard />
+      </div>
 
       {/* Email Configuration */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
