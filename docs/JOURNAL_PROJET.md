@@ -2448,3 +2448,19 @@ Mis à jour automatiquement après chaque tâche.
   - La direction ne voit ni la maintenance ni l'invitation (comme avant).
 - **Problèmes rencontrés** : aucun en production de code. Vérifié en navigateur sur la base locale : blocs absents des anciennes pages, présents dans Plateforme ; maintenance ON/OFF persistante après actualisation (le site public répond 503 pendant la maintenance) ; programmation puis annulation ; création d'une invitation ; mobile 390 px sans défilement horizontal ; direction : rien de visible, Plateforme refusée ; 0 erreur JavaScript ; `tsc` OK ; lint : aucune erreur nouvelle (celles restantes sont antérieures).
 - **Remplace / modifie** : termine la restructuration de T-135 (point « pas encore fait »).
+
+### T-138 : Synthèse des abonnements (admin et direction)
+- **Date** : 2026-12-22
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : La page Abonnements affiche en tête six indicateurs réels (abonnés payants actifs, expirent sous 7 jours, expirés à renouveler, en attente de paiement, paiements échoués sur 30 jours, revenus du mois comparés au mois dernier) et une liste « À suivre » des comptes payants expirés ou proches de la fin (30 jours).
+- **Fichiers touchés** : `backend/routes/adminRoutes.ts` (nouvelle route `GET /admin/subscriptions/overview`), `backend/tests/routes/admin.subscriptionsOverview.test.ts` (nouveau, 7 tests), `frontend/src/components/admin/SubscriptionOverview.tsx` (nouveau), `frontend/src/pages/admin/AdminSubscriptions.tsx`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Pas de « impayés » comptable** : la base n'a ni facture ni échéance. On affiche ce qui existe vraiment : abonnements `pending_payment` (paiement commencé sans être terminé, 30 j) et paiements `failed` (30 j).
+  - **« Expirés à renouveler »** : un abonnement reste `active` après sa date de fin (rien ne le bascule). C'est précisément ce qu'il faut repérer ; la date de fin dépassée sur un plan payant le signale.
+  - **Rien d'estimé** : l'argent vient des paiements `approved` (comme la page Revenus). Pas de revenu récurrent calculé, pas de taux inventé. Les plans gratuits ne sont pas comptés (les comptes sans ligne d'abonnement sont gratuits par défaut, un décompte serait faux).
+  - **Lecture seule, admin et direction** : la direction en a besoin pour suivre les revenus ; aucun bouton d'action. Comptes de l'équipe exclus des chiffres.
+  - **Panne visible** : erreur 500 côté serveur et message avec « Réessayer » côté page, plutôt que des zéros trompeurs.
+  - La synthèse se recharge avec la liste (attribution, annulation, Actualiser).
+- **Problèmes rencontrés** : aucun bloquant. Vérifié en navigateur sur la base locale avec chaque situation créée à la main (actif, expire bientôt, expiré, en attente, échoué) : tous les chiffres exacts, admin et direction y accèdent, un gestionnaire est refusé (403), mobile 390 px sans défilement horizontal, 0 erreur JavaScript ; base remise à l'identique ensuite. Backend 715/715 (59 suites), `tsc` OK, aucune erreur de lint nouvelle.
+- **Remplace / modifie** : complète T-134 (finances) ; la route existante `GET /admin/subscriptions` est inchangée.
