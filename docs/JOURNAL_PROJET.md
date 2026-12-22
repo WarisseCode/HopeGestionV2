@@ -2421,3 +2421,16 @@ Mis à jour automatiquement après chaque tâche.
   - **Pas encore fait** : le bloc de maintenance reste sur la Vue d'ensemble et l'invitation d'équipe dans Comptes ; les déplacer vers « Plateforme » serait une étape suivante.
 - **Remplace / modifie** : réorganise l'interface de T-130 à T-134 sans en changer le comportement.
 
+
+### T-136 : Interrupteurs d'inscription enregistrés au clic
+- **Date** : 2026-12-22
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Sur la page Plateforme, « Autoriser les inscriptions » et « Vérification email » ne changeaient que l'état local de la page : sans clic sur « Sauvegarder », une actualisation rechargeait l'ancienne valeur et l'interrupteur semblait se désactiver seul. Les deux interrupteurs s'enregistrent maintenant immédiatement, avec retour à la position précédente et message d'erreur si le serveur refuse.
+- **Fichiers touchés** : `frontend/src/pages/admin/AdminSettings.tsx`, `docs/JOURNAL_PROJET.md`
+- **Décisions & justifications** :
+  - **Enregistrement au clic** : ces réglages ont un effet immédiat sur la plateforme, il ne faut pas qu'ils attendent un bouton séparé. Seule la clé modifiée est envoyée (pas tout le formulaire).
+  - **Mise à jour optimiste + retour arrière** : l'interrupteur réagit tout de suite et ne ment pas si l'enregistrement échoue.
+  - **Serveur inchangé** : la lecture et l'écriture des réglages étaient correctes ; seul le moment de l'envoi posait problème.
+- **Problèmes rencontrés** : aucun. Vérifié en navigateur sur la base locale : clic OFF puis actualisation = reste OFF, clic ON puis actualisation = reste ON ; `tsc` OK.
+- **Remplace / modifie** : corrige un défaut d'interface de T-134.
