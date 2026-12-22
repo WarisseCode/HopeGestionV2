@@ -2464,3 +2464,13 @@ Mis à jour automatiquement après chaque tâche.
   - La synthèse se recharge avec la liste (attribution, annulation, Actualiser).
 - **Problèmes rencontrés** : aucun bloquant. Vérifié en navigateur sur la base locale avec chaque situation créée à la main (actif, expire bientôt, expiré, en attente, échoué) : tous les chiffres exacts, admin et direction y accèdent, un gestionnaire est refusé (403), mobile 390 px sans défilement horizontal, 0 erreur JavaScript ; base remise à l'identique ensuite. Backend 715/715 (59 suites), `tsc` OK, aucune erreur de lint nouvelle.
 - **Remplace / modifie** : complète T-134 (finances) ; la route existante `GET /admin/subscriptions` est inchangée.
+
+### T-139 : Page Activité — date et heure exactes, journal lisible et fiable
+- **Date** : 2026-12-22
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Chaque action affiche désormais le jour, le mois, l'année et l'heure à la seconde, sur la page Activité et dans le fil de la Vue d'ensemble (fini « Il y a 3h »). Les détails se lisent « avant → après », toutes les actions enregistrées ont un libellé français, l'auteur des connexions est affiché, et une panne du journal donne un message d'erreur avec « Réessayer » au lieu de « Aucune activité ». Colonnes ID, Adresse IP et Navigateur retirées du tableau ; IP et navigateur sont dans le détail de chaque ligne.
+- **Fichiers touchés** : `frontend/src/utils/auditLabels.ts` (nouveau), `frontend/src/pages/admin/AdminAuditLogs.tsx`, `frontend/src/pages/admin/AdminDashboard.tsx`, `backend/routes/adminRoutes.ts`, `backend/middleware/maintenanceMiddleware.ts`, `backend/tests/routes/admin.auditJournal.test.ts` (nouveau, 4 tests)
+- **Décisions & justifications** : La colonne `created_at` porte son fuseau (`TIMESTAMPTZ`) : l'heure est convertie dans le fuseau de l'appareil qui consulte. Les libellés et le format de date sont dans un seul fichier, partagé par les deux écrans. Les anciens libellés retirés ne correspondent à aucune action écrite dans le code actuel ni dans l'historique git ; une action inconnue s'affiche sous son nom technique. Un test échoue si une action écrite en dur n'a pas de libellé. L'auteur est retrouvé à la lecture (via `user_id`, sinon l'email des détails), donc les anciennes lignes en profitent sans modifier le journal. `GET /admin/audit-logs` renvoie 500 en cas de panne.
+- **Problèmes rencontrés** : La désactivation de la maintenance par code de secours n'était jamais journalisée : le détail était un texte brut, refusé par la colonne JSONB, et l'erreur était avalée. Corrigé et vérifié ; les coupures passées ne peuvent pas être retrouvées.
+- **Remplace / modifie** : —

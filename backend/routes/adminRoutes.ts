@@ -75,6 +75,15 @@ const hideAdminActorsSql = (alias = ''): string => {
 };
 const isDirection = (req: AuthenticatedRequest) => req.userRole === 'direction';
 
+// ── Journal : QUI a fait l'action ─────────────────────────────────────────
+// POURQUOI : AuditService écrit 'System/Unknown' quand l'appelant ne fournit pas de nom, ce qui
+// est le cas des connexions (la majorité des lignes). L'auteur est pourtant connu par user_id ;
+// à défaut (compte supprimé depuis), l'email est souvent dans details. NULL = vraiment inconnu.
+const auditActorSql = (alias: string): string => `COALESCE(
+    NULLIF(${alias}.user_name, 'System/Unknown'),
+    (SELECT au.email FROM users au WHERE au.id::text = ${alias}.user_id),
+    ${alias}.details->>'email')`;
+
 // Apply verifyStaff to all routes defined below
 router.use(verifyStaff);
 
@@ -209,7 +218,7 @@ router.get('/stats/activity', async (req: AuthenticatedRequest, res: Response) =
                 al.module,
                 al.entity_type,
                 al.details,
-                al.user_name,
+                ${auditActorSql('al')} AS actor,
                 al.created_at,
                 al.ip_address
             FROM audit_logs al
@@ -220,9 +229,12 @@ router.get('/stats/activity', async (req: AuthenticatedRequest, res: Response) =
 
         const activity = result.rows.map(row => ({
             id: row.id,
-            user: row.user_name || 'Système',
+            user: row.actor || 'Système',
             action: formatAction(row.action, row.module),
             time: formatTimeAgo(new Date(row.created_at)),
+            // Valeurs brutes : l'interface les traduit avec la même table que la page Activité.
+            rawAction: row.action,
+            createdAt: row.created_at,
             type: getActivityType(row.action),
             details: row.details,
             ip: row.ip_address
@@ -941,7 +953,8 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
             where += ` AND ${hideAdminActorsSql()}`;
         }
         if (search) {
-            where += ` AND (user_name ILIKE $${paramIndex} OR action ILIKE $${paramIndex} OR ip_address ILIKE $${paramIndex})`;
+            // Même expression que l'auteur affiché : ce qu'on voit à l'écran doit être trouvable.
+            where += ` AND (${auditActorSql('audit_logs')} ILIKE $${paramIndex} OR action ILIKE $${paramIndex} OR ip_address ILIKE $${paramIndex})`;
             params.push(`%${search}%`);
             paramIndex++;
         }
@@ -963,7 +976,7 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
         // Get paginated results
         const query = `
             SELECT id, user_id, action, module, entity_type, entity_id,
-                   details, user_name, ip_address, user_agent, created_at
+                   details, ${auditActorSql('audit_logs')} AS user_name, ip_address, user_agent, created_at
             FROM audit_logs ${where}
             ORDER BY created_at DESC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
         params.push(parseInt(limit as string), offset);
@@ -992,7 +1005,8 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
 
     } catch (error: any) {
         console.error('Error fetching audit logs:', error);
-        res.json({ logs: [], total: 0, page: 1, totalPages: 0, filters: { actions: [], modules: [] } });
+        // Un journal de sécurité en panne ne doit pas ressembler à un journal vide.
+        res.status(500).json({ message: "Erreur lors de la lecture du journal d'activité." });
     }
 });
 
