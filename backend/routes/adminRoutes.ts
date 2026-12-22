@@ -84,6 +84,17 @@ const auditActorSql = (alias: string): string => `COALESCE(
     (SELECT au.email FROM users au WHERE au.id::text = ${alias}.user_id),
     ${alias}.details->>'email')`;
 
+// ── Journal : raccourcis « À surveiller » ─────────────────────────────────
+// Listes fermées, définies ici : le client n'envoie qu'un nom de groupe, et les compteurs
+// portent forcément sur les mêmes actions que la liste affichée.
+const WATCH_GROUPS: Record<string, string[]> = {
+    failed_logins: ['FAILED_LOGIN'],
+    denied: ['ADMIN_ACCESS_DENIED', 'ADMIN_ACTION_BLOCKED'],
+    deletions: ['ADMIN_USER_DELETED', 'DELETE_USER', 'permanent_delete'],
+    maintenance: ['MAINTENANCE_ENABLED', 'MAINTENANCE_DISABLED', 'MAINTENANCE_SCHEDULED',
+        'MAINTENANCE_SCHEDULE_CANCELLED', 'MAINTENANCE_UPDATED', 'MAINTENANCE_EMERGENCY_DISABLED'],
+};
+
 // Apply verifyStaff to all routes defined below
 router.use(verifyStaff);
 
@@ -940,7 +951,17 @@ router.post('/subscriptions/:id/cancel', validate([adminIdParam]), async (req: A
 // ==============================================
 router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
     try {
-        const { search, action, module: mod, page = '1', limit = '50' } = req.query;
+        const { search, action, module: mod, from, to, watch, page = '1', limit = '50' } = req.query;
+
+        // Refus explicite plutôt que filtre ignoré : une liste complète présentée comme
+        // « filtrée » induirait en erreur.
+        const validDate = (v: unknown) => v === undefined || (typeof v === 'string' && !Number.isNaN(Date.parse(v)));
+        if (!validDate(from) || !validDate(to)) {
+            return res.status(400).json({ message: 'Période invalide.' });
+        }
+        if (watch !== undefined && !(typeof watch === 'string' && Object.prototype.hasOwnProperty.call(WATCH_GROUPS, watch))) {
+            return res.status(400).json({ message: 'Raccourci inconnu.' });
+        }
         const offset = (parseInt(page as string) - 1) * parseInt(limit as string);
 
         // WHERE construit à part pour servir à la fois à la liste et au comptage
@@ -951,6 +972,27 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
 
         if (isDirection(req)) {
             where += ` AND ${hideAdminActorsSql()}`;
+        }
+        // Période [from, to[ : instants ISO calculés par le navigateur, donc « aujourd'hui »
+        // commence à minuit chez la personne qui consulte, pas à minuit UTC.
+        if (from) {
+            where += ` AND created_at >= $${paramIndex}`;
+            params.push(new Date(from as string).toISOString());
+            paramIndex++;
+        }
+        if (to) {
+            where += ` AND created_at < $${paramIndex}`;
+            params.push(new Date(to as string).toISOString());
+            paramIndex++;
+        }
+        // Copie faite ICI : les compteurs dépendent de la période et du rôle, pas des filtres suivants.
+        const scopeWhere = where;
+        const scopeParams = [...params];
+
+        if (watch) {
+            where += ` AND action = ANY($${paramIndex})`;
+            params.push(WATCH_GROUPS[watch as string]);
+            paramIndex++;
         }
         if (search) {
             // Même expression que l'auteur affiché : ce qu'on voit à l'écran doit être trouvable.
@@ -995,7 +1037,22 @@ router.get('/audit-logs', async (req: AuthenticatedRequest, res: Response) => {
             modules = modulesRes.rows.map(r => r.module);
         } catch (e) {}
 
+        // Compteurs des raccourcis. En cas d'échec : null (« inconnu »), surtout pas 0.
+        let watchCounts: Record<string, number> | null = null;
+        try {
+            const n = scopeParams.length;
+            const groups = Object.keys(WATCH_GROUPS);
+            const cols = groups.map((g, i) => `COUNT(*) FILTER (WHERE action = ANY($${n + i + 1}))::int AS ${g}`);
+            const countsRes = await pool.query(
+                `SELECT ${cols.join(', ')} FROM audit_logs ${scopeWhere}`,
+                [...scopeParams, ...groups.map(g => WATCH_GROUPS[g])]);
+            watchCounts = countsRes.rows[0];
+        } catch (e) {
+            console.error('Error counting watched activity:', e);
+        }
+
         res.json({
+            watchCounts,
             logs: result.rows,
             total,
             page: parseInt(page as string),

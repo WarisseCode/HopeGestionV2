@@ -16,7 +16,8 @@ import adminRouter from '../../routes/adminRoutes';
 const app = express();
 app.use(express.json());
 app.use('/api/admin', protect, adminRouter);
-const auth = { Authorization: `Bearer ${jwt.sign({ id: 2, role: 'admin', email: 'a@test.dev' }, process.env.JWT_SECRET!, { expiresIn: '1h' })}` };
+const as = (role: string) => ({ Authorization: `Bearer ${jwt.sign({ id: 2, role, email: 'a@test.dev' }, process.env.JWT_SECRET!, { expiresIn: '1h' })}` });
+const auth = as('admin');
 const q = db.query as jest.Mock;
 
 beforeEach(() => { q.mockReset(); q.mockResolvedValue({ rows: [{ count: '0' }] }); });
@@ -39,6 +40,41 @@ it('fil d\'activité : renvoie l\'action brute et la date exacte', async () => {
     q.mockResolvedValue({ rows: [{ id: 'x', action: 'LOGIN', actor: 'awa@ex.com', created_at: '2026-12-22T10:19:26.000Z' }] });
     const res = await request(app).get('/api/admin/stats/activity').set(auth);
     expect(res.body.activity[0]).toMatchObject({ user: 'awa@ex.com', rawAction: 'LOGIN', createdAt: '2026-12-22T10:19:26.000Z' });
+});
+
+describe('période et raccourcis (T-140)', () => {
+    const call = (start: string) => q.mock.calls.find(c => String(c[0]).trim().startsWith(start))!;
+    const url = '/api/admin/audit-logs?from=2026-12-21T23:00:00.000Z&to=2026-12-22T23:00:00.000Z';
+
+    it('période, raccourci et recherche : paramètres alignés, fin exclue', async () => {
+        await request(app).get(`${url}&watch=denied&search=x`).set(auth);
+        const [sql, params] = call('SELECT COUNT(*) FROM audit_logs');
+        expect(sql).toMatch(/created_at >= \$1 AND created_at < \$2 AND action = ANY\(\$3\)[\s\S]*ILIKE \$4/);
+        expect(params).toEqual(['2026-12-21T23:00:00.000Z', '2026-12-22T23:00:00.000Z', ['ADMIN_ACCESS_DENIED', 'ADMIN_ACTION_BLOCKED'], '%x%']);
+    });
+
+    it('compteurs : suivent la période, pas les autres filtres, et masquent les admins à la direction', async () => {
+        await request(app).get(`${url}&watch=denied&search=x`).set(as('direction'));
+        const [sql, params] = call('SELECT COUNT(*) FILTER');
+        expect(sql).toContain("role = 'admin'");
+        expect(sql).not.toContain('ILIKE');
+        expect(params).toHaveLength(6); // 2 bornes + 4 groupes
+    });
+
+    it('compteurs en panne : null (inconnu), la liste reste servie', async () => {
+        q.mockImplementation(async (sql: string) => {
+            if (sql.includes('FILTER')) throw new Error('boom');
+            return { rows: [{ count: '3' }] };
+        });
+        const res = await request(app).get(url).set(auth);
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ total: 3, watchCounts: null });
+    });
+
+    it.each(['from=hier', 'to=abc', 'watch=tout', 'watch=constructor'])('%s : 400, aucun filtre ignoré en silence', async (qs) => {
+        const res = await request(app).get(`/api/admin/audit-logs?${qs}`).set(auth);
+        expect(res.status).toBe(400);
+    });
 });
 
 // Garde-fou : une action journalisée sans libellé réapparaîtrait en nom technique à l'écran.
