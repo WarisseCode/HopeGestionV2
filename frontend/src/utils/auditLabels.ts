@@ -110,6 +110,7 @@ export const parseDetails = (raw: unknown): Dict => {
 };
 
 const FIELD_LABELS: Record<string, string> = {
+  // platform_name / platform_description : réglages retirés, gardés ici pour lire les anciennes lignes.
   target: 'Compte concerné', email: 'Email', nom: 'Nom', name: 'Nom', role: 'Rôle', statut: 'Statut',
   status: 'Statut', is_verified: 'Compte vérifié', plan: 'Formule', plan_id: 'N° de formule',
   end_date: "Fin de l'abonnement", expires_at: 'Expire le', enabled: 'Maintenance active',

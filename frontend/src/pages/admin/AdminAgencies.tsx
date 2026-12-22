@@ -3,14 +3,11 @@ import React, { useState, useEffect } from 'react';
 import { 
   Building2, 
   Search, 
-  MapPin, 
   Users, 
   Home, 
   Briefcase,
-  Star,
   Wallet,
   Hash,
-  TrendingUp,
   RefreshCw
 } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -28,8 +25,7 @@ interface Agency {
   lotCount: number;
   clientCount: number;
   totalRevenue: number;
-  status: 'active' | 'inactive';
-  rating: number;
+  status: 'active' | 'inactive' | 'unassigned';
   joinedDate: string;
   avatarUrl?: string;
 }
@@ -37,16 +33,19 @@ interface Agency {
 const AdminAgencies: React.FC = () => {
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   const loadAgencies = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const data = await apiCall<{ agencies: Agency[] }>(`${API_URL}/admin/agencies`);
       setAgencies(data.agencies || []);
     } catch (error) {
       console.error('Error loading agencies:', error);
       setAgencies([]);
+      setLoadError(true); // une panne ne doit pas s'afficher comme « 0 agence »
     } finally {
       setLoading(false);
     }
@@ -69,23 +68,7 @@ const AdminAgencies: React.FC = () => {
   // Summary stats
   const totalProperties = agencies.reduce((sum, a) => sum + a.propertyCount, 0);
   const totalLots = agencies.reduce((sum, a) => sum + a.lotCount, 0);
-  const totalClients = agencies.reduce((sum, a) => sum + a.clientCount, 0);
   const totalRevenue = agencies.reduce((sum, a) => sum + a.totalRevenue, 0);
-
-  const renderStars = (rating: number) => {
-    return (
-      <div className="flex items-center gap-0.5">
-        {[1,2,3,4,5].map(i => (
-          <Star 
-            key={i} 
-            size={12} 
-            className={i <= Math.round(rating) ? 'text-amber-400 fill-amber-400' : 'text-base-300'} 
-          />
-        ))}
-        <span className="text-xs font-semibold ml-1 text-base-content/60">{rating.toFixed(1)}</span>
-      </div>
-    );
-  };
 
   return (
     <div className="space-y-6">
@@ -93,7 +76,7 @@ const AdminAgencies: React.FC = () => {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold">Gestion des Agences</h1>
-          <p className="text-base-content/60">{agencies.length} agences enregistrées sur la plateforme</p>
+          <p className="text-base-content/60">{loadError ? 'Liste indisponible' : `${agencies.length} agence${agencies.length > 1 ? 's' : ''} enregistrée${agencies.length > 1 ? 's' : ''} sur la plateforme`}</p>
         </div>
         <button onClick={loadAgencies} className="btn btn-sm btn-outline gap-1">
           <RefreshCw size={14} /> Actualiser
@@ -101,12 +84,12 @@ const AdminAgencies: React.FC = () => {
       </div>
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {!loadError && <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
           { label: 'Agences', value: agencies.length, icon: Building2, color: 'text-primary' },
           { label: 'Immeubles', value: totalProperties, icon: Home, color: 'text-teal-500' },
           { label: 'Lots gérés', value: totalLots, icon: Hash, color: 'text-teal-500' },
-          { label: 'Revenus', value: `${formatCurrency(totalRevenue)} FCFA`, icon: Wallet, color: 'text-emerald-500' },
+          { label: 'Loyers encaissés', value: `${formatCurrency(totalRevenue)} FCFA`, icon: Wallet, color: 'text-emerald-500' },
         ].map((stat, i) => (
           <motion.div
             key={i}
@@ -120,7 +103,7 @@ const AdminAgencies: React.FC = () => {
             <p className="text-xs text-base-content/50">{stat.label}</p>
           </motion.div>
         ))}
-      </div>
+      </div>}
 
       {/* Search */}
       <div className="bg-base-100 rounded-xl p-3 shadow-sm border border-base-200">
@@ -142,6 +125,11 @@ const AdminAgencies: React.FC = () => {
           Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="h-64 bg-base-100 rounded-2xl animate-pulse shadow-sm border border-base-200" />
           ))
+        ) : loadError ? (
+          <div role="alert" className="col-span-full text-center py-16">
+            <p className="font-medium text-error">Les agences n'ont pas pu être chargées.</p>
+            <button onClick={loadAgencies} className="btn btn-sm btn-outline mt-3">Réessayer</button>
+          </div>
         ) : filteredAgencies.length === 0 ? (
           <div className="col-span-full text-center py-16 text-base-content/60">
             <Building2 size={48} className="mx-auto mb-3 opacity-30" />
@@ -155,7 +143,7 @@ const AdminAgencies: React.FC = () => {
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: index * 0.05 }}
             >
-              <div className="bg-base-100 rounded-2xl p-5 shadow-sm border border-base-200 hover:shadow-md transition-all duration-300 group">
+              <div className="h-full bg-base-100 rounded-2xl p-5 shadow-sm border border-base-200 hover:shadow-md transition-all duration-300 group">
                 {/* Header */}
                 <div className="flex justify-between items-start mb-4">
                   <div className="flex gap-3 items-start">
@@ -171,8 +159,8 @@ const AdminAgencies: React.FC = () => {
                       )}
                     </div>
                   </div>
-                  <span className={`badge badge-sm ${agency.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>
-                    {agency.status === 'active' ? 'Actif' : 'Inactif'}
+                  <span className={`badge badge-sm whitespace-nowrap ${agency.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>
+                    {agency.status === 'active' ? 'Actif' : agency.status === 'inactive' ? 'Inactif' : 'Sans gestionnaire'}
                   </span>
                 </div>
 
@@ -198,22 +186,16 @@ const AdminAgencies: React.FC = () => {
                 {/* Details */}
                 <div className="space-y-2.5 text-sm">
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-base-content/60">
+                    <span className="flex items-center gap-2 text-base-content/60 mr-3">
                       <Briefcase size={13} /> Gestionnaire
                     </span>
-                    <span className="font-medium text-sm">{agency.managerName}</span>
+                    <span className="font-medium text-sm text-right">{agency.managerName}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-2 text-base-content/60">
-                      <Wallet size={13} /> Revenus
+                      <Wallet size={13} /> Loyers encaissés
                     </span>
                     <span className="font-bold text-emerald-600 text-sm">{formatCurrency(agency.totalRevenue)} FCFA</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-base-content/60">
-                      <TrendingUp size={13} /> Performance
-                    </span>
-                    {renderStars(agency.rating)}
                   </div>
                 </div>
               </div>

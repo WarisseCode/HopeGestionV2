@@ -2,11 +2,9 @@
 import React, { useState, useEffect } from 'react';
 import {
   Settings,
-  Save,
   RefreshCw,
   Server,
   Mail,
-  Globe,
   Shield,
   CheckCircle,
   AlertCircle
@@ -19,8 +17,6 @@ import MaintenanceCard from '../../components/admin/MaintenanceCard';
 import TeamInviteCard from '../../components/admin/TeamInviteCard';
 
 interface PlatformSettings {
-  name: string;
-  description: string;
   allowRegistration: boolean;
   requireEmailVerification: boolean;
 }
@@ -41,8 +37,6 @@ interface SystemInfo {
 
 const AdminSettings: React.FC = () => {
   const [platform, setPlatform] = useState<PlatformSettings>({
-    name: 'HopeGestion',
-    description: 'Plateforme de gestion immobilière',
     allowRegistration: true,
     requireEmailVerification: true,
   });
@@ -51,10 +45,11 @@ const AdminSettings: React.FC = () => {
     nodeVersion: '', environment: '', databaseConnected: false, frontendUrl: ''
   });
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const fetchSettings = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const data = await apiCall<{ platform?: PlatformSettings; email?: EmailConfig; system?: SystemInfo }>(`${API_URL}/admin/settings`);
       if (data.platform) setPlatform(data.platform);
@@ -62,6 +57,7 @@ const AdminSettings: React.FC = () => {
       if (data.system) setSystem(data.system);
     } catch (error) {
       console.error('Error fetching settings:', error);
+      setLoadError(true); // sinon les valeurs par défaut passeraient pour les vrais réglages
     } finally {
       setLoading(false);
     }
@@ -92,28 +88,6 @@ const AdminSettings: React.FC = () => {
     }
   };
 
-  const saveSettings = async () => {
-    setSaving(true);
-    try {
-      await apiCall<{ message: string }>(`${API_URL}/admin/settings`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          settings: {
-            platform_name: platform.name,
-            platform_description: platform.description,
-            allow_registration: platform.allowRegistration.toString(),
-            require_email_verification: platform.requireEmailVerification.toString(),
-          }
-        }),
-      });
-      toast.success('Paramètres sauvegardés avec succès.');
-    } catch (error: any) {
-      toast.error(error.message || 'Erreur réseau');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   if (loading) {
     return (
       <div className="space-y-6">
@@ -137,14 +111,18 @@ const AdminSettings: React.FC = () => {
           <button onClick={fetchSettings} className="btn btn-sm btn-outline gap-1">
             <RefreshCw size={14} /> Actualiser
           </button>
-          <button onClick={saveSettings} className={`btn btn-sm btn-primary gap-1 ${saving ? 'loading' : ''}`} disabled={saving}>
-            <Save size={14} /> Sauvegarder
-          </button>
         </div>
       </div>
 
+      {loadError && (
+        <div role="alert" className="bg-base-100 rounded-2xl p-6 shadow-sm border border-error/40 text-center">
+          <p className="font-medium text-error">Les réglages n'ont pas pu être chargés.</p>
+          <button onClick={fetchSettings} className="btn btn-sm btn-outline mt-3">Réessayer</button>
+        </div>
+      )}
+
       {/* Inscriptions — ces deux réglages sont réellement appliqués par le serveur */}
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
+      {!loadError && <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
         <div className="bg-base-100 rounded-2xl p-6 shadow-sm border border-base-200">
           <h3 className="font-bold text-lg flex items-center gap-2 mb-5">
             <Shield size={18} className="text-primary" />
@@ -186,7 +164,7 @@ const AdminSettings: React.FC = () => {
             </p>
           </div>
         </div>
-      </motion.div>
+      </motion.div>}
 
       {/* Maintenance et équipe : réglages sensibles, réservés à l'administrateur (cette page l'est déjà) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -194,6 +172,7 @@ const AdminSettings: React.FC = () => {
         <TeamInviteCard />
       </div>
 
+      {!loadError && <>
       {/* Email Configuration */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
         <div className="bg-base-100 rounded-2xl p-6 shadow-sm border border-base-200">
@@ -271,6 +250,7 @@ const AdminSettings: React.FC = () => {
           </div>
         </div>
       </motion.div>
+      </>}
     </div>
   );
 };

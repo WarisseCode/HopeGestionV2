@@ -2494,3 +2494,13 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : L'export passe par la même route que la page : mêmes filtres, et mêmes actions masquées à la direction. Chaque export est journalisé, car il fait sortir des emails et des adresses IP. Il est limité aux 10 000 actions les plus récentes, avec un message si le reste est coupé. Les cellules commençant par = + - @ sont neutralisées, car l'email et le navigateur sont saisis par le visiteur. Le seuil par IP est plus haut, une adresse étant souvent partagée. L'alerte s'affiche dans le panel seulement, sans email ni blocage automatique. Mesure sur 300 000 lignes : la liste passe de 19 ms à 0,05 ms.
 - **Problèmes rencontrés** : Une connexion échouée avec un email inconnu n'était pas enregistrée dans le journal, ce qui rendait invisible une adresse IP essayant des emails au hasard. Elle l'est désormais ; la réponse au visiteur reste identique. Les essais antérieurs ne peuvent pas être retrouvés.
 - **Remplace / modifie** : complète T-139 et T-140
+
+### T-142 : Panel admin — retrait et correction des informations trompeuses
+- **Date** : 2026-12-22
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : La note en étoiles des agences est retirée : elle était calculée à partir du nombre de biens et de locataires, sans aucun avis. Le nom et la description de la plateforme, enregistrés sans effet, sont retirés avec le bouton « Sauvegarder » des réglages. Une agence à plusieurs gestionnaires n'est plus comptée plusieurs fois, et les éléments en corbeille ne sont plus comptés (page Agences et Vue d'ensemble).
+- **Fichiers touchés** : `backend/routes/adminRoutes.ts`, `frontend/src/pages/admin/AdminAgencies.tsx`, `frontend/src/pages/admin/AdminSettings.tsx`, `frontend/src/utils/auditLabels.ts`, `backend/tests/routes/admin.platform.test.ts` (+2 tests), `backend/tests/routes/admin.audit.test.ts`
+- **Décisions & justifications** : Nom et description retirés plutôt que branchés : le nom HopeGestion est écrit dans tout le site et les emails, et ne change pas. Les valeurs déjà en base sont laissées. Les deux interrupteurs s'enregistrent au clic (T-136), donc « Sauvegarder » ne servait plus ; si le chargement échouait, il pouvait même enregistrer des valeurs par défaut (inscriptions rouvertes). Une panne affiche maintenant une erreur avec « Réessayer » sur les deux pages. « Revenus » devient « Loyers encaissés » sur la page Agences, comme ailleurs. Une agence sans gestionnaire est indiquée « Sans gestionnaire » au lieu de « Inactif ».
+- **Problèmes rencontrés** : Les totaux affichés peuvent baisser après la mise en ligne : c'est la correction, aucune donnée n'est supprimée.
+- **Remplace / modifie** : complète T-136

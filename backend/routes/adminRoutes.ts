@@ -108,9 +108,10 @@ router.get('/stats', async (req: AuthenticatedRequest, res: Response) => {
             pool.query('SELECT COUNT(*) FROM users'),
             pool.query("SELECT COUNT(*) FROM users WHERE statut = 'actif'"),
             pool.query('SELECT COUNT(*) FROM owners'),
-            pool.query('SELECT COUNT(*) FROM buildings'),
-            pool.query('SELECT COUNT(*) FROM lots'),
-            pool.query('SELECT COUNT(*) FROM tenants'),
+            // Sans les éléments en corbeille (suppression réversible : la ligne reste en base).
+            pool.query('SELECT COUNT(*) FROM buildings WHERE deleted_at IS NULL'),
+            pool.query('SELECT COUNT(*) FROM lots WHERE deleted_at IS NULL'),
+            pool.query('SELECT COUNT(*) FROM tenants WHERE deleted_at IS NULL'),
         ]);
 
         // Revenue — safe query with fallback
@@ -556,36 +557,40 @@ router.post('/users/:id/action', adminOnly, validate(userActionRules), async (re
 router.get('/agencies', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const query = `
-            SELECT 
+            SELECT
                 o.id,
                 o.name as agency_name,
                 o.manager_code,
                 o.created_at as joined_date,
-                u.nom as manager_name,
-                u.email,
-                u.telephone as phone,
-                u.statut as status,
-                u.avatar_url,
-                (SELECT COUNT(*) FROM buildings b WHERE b.owner_id = o.id) as property_count,
-                (SELECT COUNT(*) FROM lots l JOIN buildings b ON l.building_id = b.id WHERE b.owner_id = o.id) as lot_count,
-                (SELECT COUNT(*) FROM tenants t WHERE t.owner_id = o.id) as client_count,
+                m.names as manager_name,
+                m.email,
+                m.phone,
+                m.avatar_url,
+                m.any_active,
+                (SELECT COUNT(*) FROM buildings b WHERE b.owner_id = o.id AND b.deleted_at IS NULL) as property_count,
+                (SELECT COUNT(*) FROM lots l JOIN buildings b ON l.building_id = b.id
+                  WHERE b.owner_id = o.id AND b.deleted_at IS NULL AND l.deleted_at IS NULL) as lot_count,
+                (SELECT COUNT(*) FROM tenants t WHERE t.owner_id = o.id AND t.deleted_at IS NULL) as client_count,
                 (SELECT COALESCE(SUM(p.montant), 0) FROM payments p WHERE p.owner_id = o.id) as total_revenue
             FROM owners o
-            LEFT JOIN owner_user ou ON ou.owner_id = o.id AND ou.role = 'gestionnaire'
-            LEFT JOIN users u ON u.id = ou.user_id
+            -- UNE ligne par agence, même avec plusieurs gestionnaires : une jointure directe
+            -- répétait l'agence et comptait ses revenus plusieurs fois dans le total.
+            LEFT JOIN LATERAL (
+                SELECT STRING_AGG(u.nom, ', ' ORDER BY ou.id) AS names,
+                       (ARRAY_AGG(u.email ORDER BY ou.id))[1] AS email,
+                       (ARRAY_AGG(u.telephone ORDER BY ou.id))[1] AS phone,
+                       (ARRAY_AGG(u.avatar_url ORDER BY ou.id))[1] AS avatar_url,
+                       BOOL_OR(LOWER(u.statut) = 'actif') AS any_active -- NULL si aucun gestionnaire
+                FROM owner_user ou
+                JOIN users u ON u.id = ou.user_id
+                WHERE ou.owner_id = o.id AND ou.role = 'gestionnaire' AND ou.is_active IS NOT FALSE
+            ) m ON TRUE
             ORDER BY o.created_at DESC
         `;
 
         const result = await pool.query(query);
 
         const agencies = result.rows.map(row => {
-            // Calculate a simple performance score (0-5) based on data
-            const props = parseInt(row.property_count || '0');
-            const clients = parseInt(row.client_count || '0');
-            const lots = parseInt(row.lot_count || '0');
-            const occupancyRate = lots > 0 ? Math.min(clients / lots, 1) : 0;
-            const score = Math.min(5, Math.round((props * 0.5 + clients * 0.3 + occupancyRate * 5) * 10) / 10);
-
             return {
                 id: row.id,
                 name: row.agency_name || row.manager_name || 'Agence sans nom',
@@ -593,12 +598,12 @@ router.get('/agencies', async (req: AuthenticatedRequest, res: Response) => {
                 email: row.email || '',
                 phone: row.phone || '',
                 managerCode: row.manager_code,
-                propertyCount: props,
-                lotCount: lots,
-                clientCount: clients,
+                propertyCount: parseInt(row.property_count || '0'),
+                lotCount: parseInt(row.lot_count || '0'),
+                clientCount: parseInt(row.client_count || '0'),
                 totalRevenue: parseFloat(row.total_revenue || '0'),
-                status: row.status === 'actif' ? 'active' : 'inactive',
-                rating: score || 0,
+                // Statut du gestionnaire. Sans gestionnaire : 'unassigned', et non « inactif ».
+                status: row.any_active === null ? 'unassigned' : row.any_active ? 'active' : 'inactive',
                 joinedDate: row.joined_date,
                 avatarUrl: row.avatar_url
             };
@@ -1117,16 +1122,15 @@ router.get('/settings', adminOnly, async (req: AuthenticatedRequest, res: Respon
         try {
             const result = await pool.query('SELECT key, value FROM admin_settings');
             result.rows.forEach(row => { settings[row.key] = row.value; });
-        } catch (e) {
-            // Table might not exist yet, return defaults
+        } catch (e: any) {
+            // Table pas encore créée (42P01) : les valeurs par défaut sont les vraies. Toute autre
+            // erreur remonte : afficher « inscriptions ouvertes » sans le savoir serait trompeur.
+            if (e?.code !== '42P01') throw e;
         }
 
         // Return settings with defaults
         res.json({
             platform: {
-                name: settings['platform_name'] || 'HopeGestion',
-                description: settings['platform_description'] || 'Plateforme de gestion immobilière',
-                maintenanceMode: settings['maintenance_mode'] === 'true',
                 allowRegistration: settings['allow_registration'] !== 'false',
                 requireEmailVerification: settings['require_email_verification'] !== 'false',
             },
@@ -1157,10 +1161,10 @@ router.put('/settings', adminOnly, validate(settingsRules), async (req: Authenti
             return res.status(400).json({ message: 'Paramètres invalides.' });
         }
         // Liste blanche : on n'écrit que les réglages que le code lit réellement. Les anciennes
-        // clés (nombre max de biens, rôle par défaut) étaient enregistrées sans effet ; la limite
+        // clés (nom et description de la plateforme, nombre max de biens, rôle par défaut) étaient enregistrées sans effet ; la limite
         // de biens dépend maintenant uniquement du plan d'abonnement. Les clés inconnues sont
         // ignorées sans erreur (un ancien onglet encore ouvert peut les renvoyer).
-        const ALLOWED_SETTINGS = ['platform_name', 'platform_description', 'allow_registration', 'require_email_verification'];
+        const ALLOWED_SETTINGS = ['allow_registration', 'require_email_verification'];
         const BOOLEAN_SETTINGS = ['allow_registration', 'require_email_verification'];
         const settings: Record<string, any> = {};
         for (const k of ALLOWED_SETTINGS) {
