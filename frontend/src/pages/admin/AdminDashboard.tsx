@@ -29,6 +29,7 @@ import {
 } from 'recharts';
 import { API_URL } from '../../config';
 import { getToken } from '../../api/authApi';
+import LoginAlerts from '../../components/admin/LoginAlerts';
 import { formatDateTime, getActionLabel } from '../../utils/auditLabels';
 
 interface StatsData {
@@ -63,6 +64,7 @@ const AdminDashboard: React.FC = () => {
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [alertsKey, setAlertsKey] = useState(0);
   const fetchAll = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
@@ -177,7 +179,7 @@ const AdminDashboard: React.FC = () => {
         </div>
         <div className="flex gap-2 relative">
           <button 
-            onClick={() => fetchAll(true)} 
+            onClick={() => { fetchAll(true); setAlertsKey(k => k + 1); }} 
             className={`btn btn-sm btn-outline gap-2 ${refreshing ? 'loading' : ''}`}
             disabled={refreshing}
           >
@@ -187,6 +189,7 @@ const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
+      <LoginAlerts refreshKey={alertsKey} />
 
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">

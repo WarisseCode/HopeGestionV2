@@ -77,6 +77,32 @@ describe('période et raccourcis (T-140)', () => {
     });
 });
 
+describe('export et alertes de connexion (T-141)', () => {
+    const exportLog = () => q.mock.calls.find(c => String(c[0]).includes('INSERT INTO audit_logs'));
+
+    it('un export est tracé avec son nombre de lignes ; une consultation ne l\'est pas', async () => {
+        await request(app).get('/api/admin/audit-logs').set(auth);
+        expect(exportLog()).toBeUndefined();
+        await request(app).get('/api/admin/audit-logs?export=1&watch=denied').set(as('direction'));
+        expect(exportLog()![1][2]).toBe('ADMIN_AUDIT_EXPORTED');
+        expect(JSON.parse(exportLog()![1][5])).toMatchObject({ rows: 1, watch: 'denied', actorRole: 'direction' });
+    });
+
+    it('alertes : comptes administrateurs masqués à la direction, visibles pour l\'admin', async () => {
+        const url = '/api/admin/audit-logs/login-alerts';
+        await request(app).get(url).set(as('direction'));
+        expect(String(q.mock.calls.at(-1)![0])).toContain("role = 'admin'");
+        await request(app).get(url).set(auth);
+        expect(String(q.mock.calls.at(-1)![0])).not.toContain("role = 'admin'");
+        expect((await request(app).get(url).set(as('gestionnaire'))).status).toBe(403);
+    });
+
+    it('alertes en panne : 500, pas « aucune alerte »', async () => {
+        q.mockRejectedValue(new Error('db down'));
+        expect((await request(app).get('/api/admin/audit-logs/login-alerts').set(auth)).status).toBe(500);
+    });
+});
+
 // Garde-fou : une action journalisée sans libellé réapparaîtrait en nom technique à l'écran.
 it('chaque action écrite en dur dans le code a un libellé français', () => {
     const root = path.join(__dirname, '../..');

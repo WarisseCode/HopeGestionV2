@@ -142,6 +142,13 @@ class AuthService {
         );
 
         if (result.rows.length === 0) {
+            // Journalisé aussi : sans cela, une adresse IP qui essaie des dizaines d'emails au
+            // hasard reste invisible. La réponse au visiteur ne change pas (même message que
+            // pour un mauvais mot de passe). Volume borné par le limiteur de /login.
+            await AuditService.log({
+                action: 'FAILED_LOGIN', entityType: 'USER',
+                details: { email: sanitizedEmail, reason: 'Unknown email' }, ipAddress, userAgent,
+            });
             console.warn(`🚨 SECURITY: Login attempt for non-existent email: ${sanitizedEmail} from IP: ${ipAddress}`);
             throw new AuthError(401, 'Email ou mot de passe incorrect.');
         }

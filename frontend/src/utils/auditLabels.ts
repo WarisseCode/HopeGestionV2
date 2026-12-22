@@ -58,6 +58,7 @@ const ACTION_LABELS: Record<string, ActionInfo> = {
   ADMIN_SUBSCRIPTION_ASSIGNED:  { label: 'Admin : abonnement attribué', tone: MAIN },
   ADMIN_SUBSCRIPTION_CANCELLED: { label: 'Admin : abonnement annulé', tone: WARN },
   ADMIN_SETTINGS_UPDATED:       { label: 'Admin : réglages de la plateforme modifiés', tone: MAIN },
+  ADMIN_AUDIT_EXPORTED:         { label: 'Admin : journal exporté', tone: WARN },
   ADMIN_INVITE_CREATED:         { label: 'Admin : invitation créée', tone: INFO },
   ADMIN_INVITE_REVOKED:         { label: 'Admin : invitation révoquée', tone: WARN },
   ADMIN_INVITE_ACCEPTED:        { label: 'Admin : invitation acceptée', tone: OK },
@@ -116,12 +117,15 @@ const FIELD_LABELS: Record<string, string> = {
   value: 'Valeur demandée', path: 'Page demandée', method: 'Type de requête', userType: 'Type de compte',
   user_type: 'Type de compte', provider: 'Connexion par', platform_name: 'Nom de la plateforme',
   platform_description: 'Description de la plateforme', allow_registration: 'Inscriptions autorisées',
+  rows: 'Lignes exportées', search: 'Recherche', watch: 'Raccourci', from: 'Depuis', to: "Jusqu'au",
+  activity: "Type d'activité", section: 'Section',
   require_email_verification: 'Vérification email obligatoire', cascade: 'Éléments supprimés avec',
 };
 const VALUE_LABELS: Record<string, string> = {
   true: 'oui', false: 'non', active: 'actif', cancelled: 'annulé', pending_payment: 'en attente de paiement',
   self_action: 'sur son propre compte', last_admin: 'dernier administrateur actif',
-  'Invalid password': 'mot de passe incorrect',
+  'Invalid password': 'mot de passe incorrect', 'Unknown email': 'aucun compte avec cet email',
+  failed_logins: 'connexions échouées', denied: 'accès refusés', deletions: 'suppressions', maintenance: 'maintenance',
 };
 // Identifiants internes, ou redite de ce qui est déjà affiché ailleurs sur la ligne.
 const HIDDEN = new Set(['before', 'after', 'actorId', 'actorRole', 'userId', 'entityId', 'invitedBy', 'description', 'user_agent', 'userAgent', 'stack', 'trace']);

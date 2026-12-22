@@ -1784,6 +1784,16 @@ const MIGRATIONS: Migration[] = [
             ALTER TABLE admin_invitations
                 ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'admin';
         `
+    },
+    {
+        name: '073_audit_logs_index',
+        // Le journal n'avait que sa clé primaire : chaque affichage triait toute la table.
+        // (created_at) sert la liste par date ; (action, created_at) les filtres par action,
+        // les raccourcis « À surveiller » et l'alerte sur les connexions échouées.
+        sql: `
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created_at ON audit_logs (action, created_at DESC);
+        `
     }
 ];
 

@@ -98,6 +98,9 @@ describe('POST /api/auth/login', () => {
             .send({ email: 'inconnu@test.com', password: 'pass123' });
         expect(res.status).toBe(401);
         expect(res.body.message).toMatch(/incorrect/i);
+        // T-141 : tracé, sinon une IP qui essaie des emails au hasard reste invisible.
+        expect(jest.requireMock('../../services/AuditService').AuditService.log).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'FAILED_LOGIN', details: { email: 'inconnu@test.com', reason: 'Unknown email' } }));
     });
 
     it('renvoie 401 si mot de passe incorrect', async () => {
