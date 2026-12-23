@@ -159,7 +159,7 @@ const Quittances: React.FC = () => {
       const details = await getLocataireDetails(parseInt(id));
       const list = details.baux || [];
       setBaux(list);
-      applyBail(list.find(b => b.statut === 'actif') || list[0]);
+      applyBail(list.find(b => b.statut === 'actif' || b.statut === 'signe') || list[0]);
     } catch {
       toast.error("Impossible de charger les baux de ce locataire");
       setBaux([]);
@@ -485,7 +485,7 @@ const Quittances: React.FC = () => {
               { value: '', label: baux.length ? 'Choisir un bail...' : 'Sélectionnez d’abord un locataire' },
               ...baux.map(b => ({
                 value: String(b.id),
-                label: `${bailToBien(b)}${b.statut !== 'actif' ? ` (${b.statut})` : ''}`,
+                label: `${bailToBien(b)}${!['actif', 'signe'].includes(b.statut) ? ` (${b.statut})` : ''}`,
               })),
             ]}
           />

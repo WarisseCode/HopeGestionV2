@@ -4,6 +4,7 @@
 
 import { PoolClient } from 'pg';
 import { cache, TTL } from '../utils/cache';
+import { bailEnVigueur, loyersDuMoisSql } from '../utils/loyersDuMois';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -109,16 +110,8 @@ export class DashboardService {
                 AND EXTRACT(MONTH FROM date_paiement) = EXTRACT(MONTH FROM CURRENT_DATE)
                 AND EXTRACT(YEAR FROM date_paiement) = EXTRACT(YEAR FROM CURRENT_DATE)
             `, params),
-            dbClient.query(`
-                SELECT COALESCE(SUM(l.loyer_actuel), 0) as total FROM leases l
-                WHERE ${leaseFilter} AND l.statut = 'actif'
-                AND NOT EXISTS (
-                    SELECT 1 FROM payments p WHERE p.lease_id = l.id
-                    AND EXTRACT(MONTH FROM p.date_paiement) = EXTRACT(MONTH FROM CURRENT_DATE)
-                    AND EXTRACT(YEAR FROM p.date_paiement) = EXTRACT(YEAR FROM CURRENT_DATE)
-                )
-            `, params),
-            dbClient.query(`SELECT COUNT(DISTINCT tenant_id) FROM leases WHERE statut = 'actif' AND ${ownerFilter}`, params),
+            dbClient.query(`SELECT COALESCE(SUM(m.reste), 0) as total FROM (${loyersDuMoisSql(leaseFilter)}) m`, params),
+            dbClient.query(`SELECT COUNT(DISTINCT l.tenant_id) FROM leases l WHERE ${bailEnVigueur('l')} AND ${leaseFilter}`, params),
         ]);
 
         const totalBiens      = parseInt(buildingsRes.rows[0].count, 10);
@@ -149,14 +142,7 @@ export class DashboardService {
                 AND EXTRACT(MONTH FROM date_paiement) = EXTRACT(MONTH FROM CURRENT_DATE)
                 AND EXTRACT(YEAR FROM date_paiement) = EXTRACT(YEAR FROM CURRENT_DATE)
             `, [ownerId]),
-            dbClient.query(`
-                SELECT COALESCE(SUM(l.loyer_actuel), 0) as total FROM leases l
-                WHERE l.owner_id = $1 AND l.statut = 'actif'
-                AND NOT EXISTS (
-                    SELECT 1 FROM payments p WHERE p.lease_id = l.id
-                    AND EXTRACT(MONTH FROM p.date_paiement) = EXTRACT(MONTH FROM CURRENT_DATE)
-                )
-            `, [ownerId]),
+            dbClient.query(`SELECT COALESCE(SUM(m.reste), 0) as total FROM (${loyersDuMoisSql('l.owner_id = $1')}) m`, [ownerId]),
         ]);
 
         const totalBiens     = parseInt(buildingsRes.rows[0].count, 10);
@@ -202,7 +188,7 @@ export class DashboardService {
             FROM leases l
             JOIN lots lo ON l.lot_id = lo.id
             JOIN buildings b ON lo.building_id = b.id
-            WHERE l.tenant_id = ANY($1) AND l.statut = 'actif'
+            WHERE l.tenant_id = ANY($1) AND ${bailEnVigueur('l')}
             ORDER BY l.date_debut DESC
         `, [tenantIds]);
 
@@ -256,7 +242,7 @@ export class DashboardService {
 
         const [
             buildingsRes, lotsRes, occupiedRes, freeRes, reservedRes,
-            encaissesRes, attendusRes, contratsRes, plaintesRes, recouvrementRes,
+            encaissesRes, loyersRes, contratsRes, plaintesRes,
         ] = await Promise.all([
             dbClient.query(`SELECT COUNT(*) FROM buildings WHERE ${wO}`, p),
             // Un lot vendu n'est plus un bien locatif à gérer : exclu du dénominateur du
@@ -272,19 +258,16 @@ export class DashboardService {
                 AND EXTRACT(YEAR FROM date_paiement) = EXTRACT(YEAR FROM CURRENT_DATE)
                 AND statut = 'valide'
             `, p),
-            dbClient.query(`SELECT COALESCE(SUM(loyer_actuel), 0) as total FROM leases WHERE statut = 'actif' AND ${wO}`, p),
-            dbClient.query(`SELECT COUNT(*) FROM leases WHERE statut = 'actif' AND ${wO}`, p),
+            // « À recouvrer » : seulement les baux dont rien n'a été réglé ce mois-ci.
+            dbClient.query(`
+                SELECT COALESCE(SUM(m.attendu), 0) as attendu, COALESCE(SUM(m.reste), 0) as reste,
+                       COALESCE(SUM(m.reste) FILTER (WHERE m.paye = 0), 0) as a_recouvrer
+                FROM (${loyersDuMoisSql(wOL)}) m
+            `, p),
+            dbClient.query(`SELECT COUNT(*) FROM leases l WHERE ${bailEnVigueur('l')} AND ${wOL}`, p),
             dbClient.query(`
                 SELECT COUNT(*) FROM tickets t JOIN lots l ON t.lot_id = l.id
                 WHERE t.statut = 'ouvert' AND ${wOL}
-            `, p),
-            dbClient.query(`
-                SELECT COALESCE(SUM(l.loyer_actuel), 0) as total FROM leases l
-                WHERE l.statut = 'actif' AND ${wOL}
-                AND NOT EXISTS (
-                    SELECT 1 FROM payments p WHERE p.lease_id = l.id AND LOWER(p.type) = 'loyer'
-                    AND p.statut = 'valide' AND p.date_paiement >= DATE_TRUNC('month', CURRENT_DATE)
-                )
             `, p),
         ]);
 
@@ -295,11 +278,11 @@ export class DashboardService {
         const reservationsEnAttente = parseInt(reservedRes.rows[0].count, 10);
         const tauxOccupation      = totalLots > 0 ? Math.round((lotsOccupes / totalLots) * 100) : 0;
         const loyersEncaisses     = parseFloat(encaissesRes.rows[0].total) || 0;
-        const loyersAttendus      = parseFloat(attendusRes.rows[0].total) || 0;
-        const loyersImpayes       = Math.max(0, loyersAttendus - loyersEncaisses);
+        const loyersAttendus      = parseFloat(loyersRes.rows[0].attendu) || 0;
+        const loyersImpayes       = parseFloat(loyersRes.rows[0].reste) || 0;
         const contratsActifs      = parseInt(contratsRes.rows[0].count, 10);
         const plaintesOuvertes    = parseInt(plaintesRes.rows[0].count, 10);
-        const montantARecouvrer   = parseFloat(recouvrementRes.rows[0].total) || 0;
+        const montantARecouvrer   = parseFloat(loyersRes.rows[0].a_recouvrer) || 0;
         const echelonementsEnRetard = 0;
 
         const getStatus = (type: string, value: number, total?: number): KPIStatus => {

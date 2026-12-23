@@ -2543,3 +2543,23 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : Groq accepte le format déjà envoyé, donc aucun changement de la passerelle. Consignes : ne jamais demander de « code » à l'utilisateur, ne pas répéter le montant d'une demande d'enregistrement (la réponse était bloquée par le contrôle des chiffres), ne pas citer de page inexistante, rappeler que seul le portefeuille du gestionnaire est visible. Le script d'évaluation peut espacer les questions et n'en poser qu'une partie, pour respecter les limites gratuites.
 - **Problèmes rencontrés** : Offre gratuite limitée à 100 appels par jour pour toute la plateforme : suffisant pour un essai, pas pour les agences. Après l'ajustement, 6 questions ont été reposées (toutes justes), pas les 20.
 - **Remplace / modifie** : T-144 (choix du fournisseur gratuit)
+
+### T-146 : Impayés, alertes et échéances : les baux signés en ligne et les charges sont comptés
+- **Date** : 2026-12-23
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Un bail signé en ligne passe du statut `actif` à `signe` et disparaissait des impayés, des alertes et de la génération des échéances. Il y est maintenant compté, et les charges sont ajoutées au montant dû. Le tableau de bord et l'assistant suivent la même règle et donnent le même total. Le mot « code » est retiré par le programme des réponses de l'assistant.
+- **Fichiers touchés** : `backend/utils/loyersDuMois.ts` (nouveau), `backend/services/DashboardService.ts`, `backend/services/FinanceService.ts`, `backend/services/RentPaymentService.ts`, `backend/services/agent/agent.ts`, `backend/services/agent/outils.ts`, `backend/routes/alertRoutes.ts`, `backend/routes/calendarRoutes.ts`, `backend/routes/ticketRoutes.ts`, `backend/scripts/agentEval.ts`, `backend/tests/utils/loyersDuMois.test.ts` (nouveau), `backend/tests/services/agent.test.ts`, `frontend/src/pages/LocataireDetails.tsx`, `frontend/src/pages/Quittances.tsx`
+- **Décisions & justifications** :
+  - **Une seule règle partagée** pour « bail en vigueur » et « reste à payer du mois » : chaque écran filtrait à sa façon.
+  - **Reste calculé bail par bail** : avant, attendu moins encaissé au global, donc l'avance d'un locataire masquait le retard d'un autre.
+  - **Charges encaissées à part** (paiement de type « charges ») comptées comme payées, y compris par l'assistant ; sinon elles auraient créé de faux impayés.
+  - **Alertes** : un loyer payé en partie est signalé avec le reste dû. La tolérance de 5 jours est conservée.
+  - **Exclus des loyers dus** : ventes, réservations, baux supprimés, baux pas encore commencés.
+  - **Génération des échéances** : un bail échelonné dont l'échéancier court encore est ignoré, pour ne pas facturer deux fois un plan trimestriel, par exemple.
+  - **Mot « code » remplacé par « nom »** sans nouvel appel au modèle (l'offre gratuite est limitée) ; « code foncier », « code postal », etc. sont conservés.
+- **Problèmes rencontrés** :
+  - Relances : aucune tâche programmée n'envoie de message aux locataires pour un loyer ; le changement n'en déclenche donc aucune.
+  - Effet visible : un locataire au bail signé retrouve son logement, ses échéances à payer et ses tickets dans son espace.
+  - Vérifié sur une base fictive, avant et après : impayés de 255 000 à 390 000 FCFA (total réel), alertes de retard de 1 à 4. L'assistant annonce aussi 390 000 FCFA. Les données de production n'ont pas été consultées.
+- **Remplace / modifie** : corrige l'écart signalé dans T-144

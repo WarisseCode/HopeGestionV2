@@ -3,6 +3,7 @@ import { param } from 'express-validator';
 import { protect, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { validate } from '../middleware/validate';
 import { tenantGuard } from '../middleware/tenantGuard';
+import { bailEnVigueur, loyersDuMoisSql } from '../utils/loyersDuMois';
 import pool from '../db/database';
 import { cache, TTL } from '../utils/cache';
 
@@ -70,29 +71,30 @@ router.get('/', protect, tenantGuard, async (req: AuthenticatedRequest, res: Res
             const alerts: any[] = [];
 
             // 1. Loyers en retard
+            // Périmètre par propriétaire du LOT, comme les autres alertes : d'anciens baux
+            // n'ont pas de owner_id et disparaîtraient avec un filtre sur le bail.
+            const perimetre = isAdmin ? 'TRUE' : 'l.lot_id IN (SELECT id FROM lots WHERE owner_id = ANY($1::int[]))';
             const latePaymentsQuery = `
-                SELECT l.id, lo.ref_lot, t.nom, t.prenoms, l.loyer_actuel, b.nom as building_name
-                FROM leases l
+                SELECT l.id, lo.ref_lot, t.nom, t.prenoms, m.paye, m.reste, b.nom as building_name
+                FROM (${loyersDuMoisSql(perimetre)}) m
+                JOIN leases l ON l.id = m.id
                 JOIN tenants t ON l.tenant_id = t.id
                 JOIN lots lo ON l.lot_id = lo.id
                 JOIN buildings b ON lo.building_id = b.id
-                WHERE l.statut = 'actif'
-                AND NOT EXISTS (
-                    SELECT 1 FROM payments p
-                    WHERE p.lease_id = l.id
-                    AND EXTRACT(MONTH FROM p.date_paiement) = EXTRACT(MONTH FROM CURRENT_DATE)
-                    AND EXTRACT(YEAR FROM p.date_paiement) = EXTRACT(YEAR FROM CURRENT_DATE)
-                )
-                AND EXTRACT(DAY FROM CURRENT_DATE) > (COALESCE(l.jour_echeance, 5) + 5)
+                WHERE m.reste > 0
+                AND CURRENT_DATE > m.echeance + 5 -- 5 jours de tolérance
                 ${lotOwnerFilter}
             `;
             const lateRes = await dbClient.query(latePaymentsQuery, ownerParams);
             lateRes.rows.forEach((row: any) => {
                 const id = `late_${row.id}`;
+                const etat = Number(row.paye) > 0
+                    ? `payé en partie : il reste ${Math.round(Number(row.reste)).toLocaleString('fr-FR')} FCFA`
+                    : 'non payé';
                 alerts.push({
                     id, reference: `RET-${row.id}`,
                     titre: 'Loyer en retard',
-                    description: `Loyer de ${row.nom} ${row.prenoms} (${row.ref_lot} - ${row.building_name}) non payé.`,
+                    description: `Loyer de ${row.nom} ${row.prenoms} (${row.ref_lot} - ${row.building_name}) ${etat}.`,
                     destinataire: 'Gestionnaire', type: 'Paiement',
                     priorite: 'Haute', dateCreation: new Date().toISOString(),
                     // Lien vers le bail concerné (row.id = leases.id) plutôt que vers le
@@ -108,7 +110,7 @@ router.get('/', protect, tenantGuard, async (req: AuthenticatedRequest, res: Res
                 FROM leases l
                 JOIN tenants t ON l.tenant_id = t.id
                 JOIN lots lo ON l.lot_id = lo.id
-                WHERE l.statut = 'actif'
+                WHERE ${bailEnVigueur('l')}
                 AND l.date_fin IS NOT NULL
                 AND l.date_fin <= (CURRENT_DATE + INTERVAL '60 days')
                 AND l.date_fin >= CURRENT_DATE

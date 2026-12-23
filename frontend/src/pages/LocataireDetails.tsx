@@ -111,7 +111,7 @@ const LocataireDetails: React.FC = () => {
   }
 
   const { locataire, baux, paiements } = data;
-  const activeBail = baux.find(b => b.statut === 'actif');
+  const activeBail = baux.find(b => b.statut === 'actif' || b.statut === 'signe');
 
   return (
     <motion.div 
@@ -272,7 +272,7 @@ const LocataireDetails: React.FC = () => {
             ) : (
               <div className="space-y-3">
                 {baux.map((bail: any) => (
-                  <Card key={bail.id} className={`p-4 ${bail.statut === 'actif' ? 'border-l-4 border-l-green-500' : ''}`}>
+                  <Card key={bail.id} className={`p-4 ${['actif', 'signe'].includes(bail.statut) ? 'border-l-4 border-l-green-500' : ''}`}>
                     <div className="flex flex-wrap justify-between items-center gap-4">
                       <div>
                         <p className="font-bold text-base-content/90">{bail.ref_lot} - {bail.building_name}</p>
@@ -285,7 +285,7 @@ const LocataireDetails: React.FC = () => {
                           {bail.date_fin && ` - ${new Date(bail.date_fin).toLocaleDateString('fr-FR')}`}
                         </p>
                       </div>
-                      <span className={`badge ${bail.statut === 'actif' ? 'badge-success' : 'badge-ghost'}`}>
+                      <span className={`badge ${['actif', 'signe'].includes(bail.statut) ? 'badge-success' : 'badge-ghost'}`}>
                         {bail.statut}
                       </span>
                       {bail.contrat_url && (
