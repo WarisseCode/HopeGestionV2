@@ -2514,3 +2514,22 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : la recherche de l'auteur d'une action convertissait `users.id` en texte, ce qui empêchait d'utiliser la clé primaire et relisait toute la table des comptes pour chaque ligne du journal ; la conversion porte maintenant sur `user_id`. Les totaux des agences sont calculés une fois pour toutes au lieu de quatre sous-requêtes par agence. `tenants` n'avait pas d'index sur `owner_id`. La recherche attend 300 ms sans frappe : une requête au lieu d'une par lettre. Une panne de la liste des abonnements renvoie 500 et un message, au lieu d'une liste vide.
 - **Problèmes rencontrés** : la lenteur de la recherche venait de T-139. Une première version de la nouvelle recherche pouvait trouver une action par l'email de sa cible ; corrigé pour garder les résultats d'origine. Données des 2 005 agences comparées avant/après : identiques. Volumes simulés : les temps réels en production n'ont pas été mesurés.
 - **Remplace / modifie** : complète T-139 (auteur des actions), T-141 (index du journal) et T-142 (page Agences)
+
+### T-144 : Assistant IA des gestionnaires, étape 1 (consultation), avec un modèle gratuit
+- **Date** : 2026-12-23
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Un gestionnaire pose ses questions en français (loyers, retards, bilan, baux, locataire, lots libres, interventions, parc, paiements récents) et reçoit une réponse courte avec une carte de données. L'assistant ne modifie rien. Il est éteint par défaut ; l'admin l'active, fixe les limites et suit l'usage dans Configuration.
+- **Fichiers touchés** : `backend/services/agent/` (`gateway.ts`, `masquage.ts`, `verificateur.ts`, `outils.ts`, `agent.ts`), `backend/routes/agentRoutes.ts`, `backend/routes/adminRoutes.ts`, `backend/utils/platformSettings.ts`, `backend/index.ts`, `backend/scripts/runMigrations.ts` (migration `075_agent_ia`), `backend/scripts/agentEval.ts`, `backend/.env.example`, `backend/tests/services/agent.test.ts`, `backend/tests/services/agent.gateway.test.ts`, `backend/tests/routes/agent.test.ts`, `backend/tests/routes/admin.platform.test.ts`, `frontend/src/api/agentApi.ts`, `frontend/src/components/assistant/`, `frontend/src/components/admin/AgentCard.tsx`, `frontend/src/layout/DashboardLayout.tsx`, `frontend/src/components/layout/Header.tsx`, `frontend/src/pages/admin/AdminSettings.tsx`, `frontend/src/utils/auditLabels.ts`, `docs/suivi/AGENT_IA_MISE_EN_SERVICE.md`
+- **Décisions & justifications** :
+  - **Modèle gratuit d'abord** (décision produit) : Mistral, offre d'essai. Un seul fichier connaît le fournisseur, pour passer ensuite à Claude sans toucher au reste.
+  - **Le code calcule, le modèle rédige** : une réponse citant un chiffre ou une date absents des données est refusée ; après un second échec, seules les données calculées sont affichées.
+  - **API existante, jeton de l'utilisateur** : mêmes droits et même cloisonnement que les écrans, sans nouvelle requête SQL sur les données métier. Pas de `tenantGuard` sur la route, qui garderait une connexion à la base pendant l'attente du modèle.
+  - **Noms masqués avant l'envoi** ; si la liste des noms ne peut pas être chargée, le modèle n'est pas appelé.
+  - **Bouton dans l'en-tête** plutôt qu'en bulle flottante, qui couvrirait les boutons des pages et la barre du bas sur mobile. Volet à droite sur ordinateur, plein écran sur mobile.
+  - **Plafonds** : 30 questions par jour et par gestionnaire, 20 millions de jetons par mois pour la plateforme, modifiables sans mise en ligne. Une panne ne consomme pas de question.
+  - Historique sur le serveur uniquement ; l'admin voit les mesures, pas les conversations.
+- **Problèmes rencontrés** :
+  - Aucune clé disponible : **la qualité des réponses d'un vrai modèle n'est pas mesurée**. Un faux modèle local a servi à vérifier la chaîne complète. Sur les 20 questions de la base fictive, les chiffres des outils sont identiques aux références SQL, et aucun nom du portefeuille n'est parti vers le modèle.
+  - Écart constaté avec le tableau de bord, non corrigé ici : ses « Impayés » et « contrats actifs » ne comptent que les baux au statut `actif`. Un bail signé en ligne passe à `signe` et en disparaît, ainsi que des alertes de retard et de la génération d'échéances. Les charges n'y sont pas comptées non plus.
+- **Remplace / modifie** : —

@@ -118,6 +118,7 @@ const FIELD_LABELS: Record<string, string> = {
   value: 'Valeur demandée', path: 'Page demandée', method: 'Type de requête', userType: 'Type de compte',
   user_type: 'Type de compte', provider: 'Connexion par', platform_name: 'Nom de la plateforme',
   platform_description: 'Description de la plateforme', allow_registration: 'Inscriptions autorisées',
+  agent_ia_actif: 'Assistant IA activé', agent_ia_messages_jour: 'Assistant IA : questions par jour', agent_ia_jetons_mois: 'Assistant IA : jetons par mois',
   rows: 'Lignes exportées', search: 'Recherche', watch: 'Raccourci', from: 'Depuis', to: "Jusqu'au",
   activity: "Type d'activité", section: 'Section',
   require_email_verification: 'Vérification email obligatoire', cascade: 'Éléments supprimés avec',

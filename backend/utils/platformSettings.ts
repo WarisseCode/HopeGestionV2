@@ -19,7 +19,8 @@ async function loadSettings(): Promise<Record<string, string>> {
     const values: Record<string, string> = {};
     try {
         const r = await pool.query(
-            "SELECT key, value FROM admin_settings WHERE key IN ('allow_registration', 'require_email_verification')"
+            `SELECT key, value FROM admin_settings WHERE key IN ('allow_registration', 'require_email_verification',
+                'agent_ia_actif', 'agent_ia_messages_jour', 'agent_ia_jetons_mois')`
         );
         for (const row of r.rows) values[row.key] = row.value;
     } catch {
@@ -39,6 +40,22 @@ export async function isRegistrationOpen(): Promise<boolean> {
 /** La vérification de l'email est-elle exigée ? (défaut : oui) */
 export async function isEmailVerificationRequired(): Promise<boolean> {
     return (await loadSettings()).require_email_verification !== 'false';
+}
+
+/** Bornes des réglages chiffrés de l'assistant IA, partagées avec la route d'enregistrement. */
+export const AGENT_BORNES = {
+    agent_ia_messages_jour: { min: 1, max: 500, defaut: 30 },
+    agent_ia_jetons_mois: { min: 1_000, max: 1_000_000_000, defaut: 20_000_000 },
+} as const;
+
+/** Assistant IA : ÉTEINT par défaut, y compris si la base ne répond pas. */
+export async function getAgentSettings(): Promise<{ actif: boolean; messagesJour: number; jetonsMois: number }> {
+    const v = await loadSettings();
+    const lire = (cle: keyof typeof AGENT_BORNES) => {
+        const n = Number(v[cle]), b = AGENT_BORNES[cle];
+        return Number.isInteger(n) && n >= b.min && n <= b.max ? n : b.defaut;
+    };
+    return { actif: v.agent_ia_actif === 'true', messagesJour: lire('agent_ia_messages_jour'), jetonsMois: lire('agent_ia_jetons_mois') };
 }
 
 /** À appeler après chaque enregistrement des réglages pour qu'ils s'appliquent tout de suite. */

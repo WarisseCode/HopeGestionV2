@@ -1802,6 +1802,42 @@ const MIGRATIONS: Migration[] = [
         sql: `
             CREATE INDEX IF NOT EXISTS idx_tenants_owner_id ON tenants (owner_id);
         `
+    },
+    {
+        name: '075_agent_ia',
+        // Conversations de l'assistant IA des gestionnaires. `contenu` est ce que voit
+        // l'utilisateur ; `contenu_modele` la version masquée (codes à la place des noms), seule
+        // renvoyée au fournisseur. Les quotas et les mesures sont calculés sur cette table.
+        sql: `
+            CREATE TABLE IF NOT EXISTS agent_conversations (
+                id SERIAL PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                titre VARCHAR(80) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS agent_messages (
+                id SERIAL PRIMARY KEY,
+                conversation_id INTEGER NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role VARCHAR(10) NOT NULL CHECK (role IN ('user', 'assistant')),
+                contenu TEXT NOT NULL,
+                contenu_modele TEXT,
+                cartes JSONB NOT NULL DEFAULT '[]'::jsonb,
+                outils JSONB NOT NULL DEFAULT '[]'::jsonb,
+                modele VARCHAR(100),
+                jetons_entree INTEGER NOT NULL DEFAULT 0,
+                jetons_sortie INTEGER NOT NULL DEFAULT 0,
+                duree_ms INTEGER,
+                statut VARCHAR(10) NOT NULL DEFAULT 'ok' CHECK (statut IN ('ok', 'refusee', 'erreur')),
+                avis SMALLINT CHECK (avis IN (1, -1)),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_conversations_user ON agent_conversations (user_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_agent_messages_conversation ON agent_messages (conversation_id, id);
+            CREATE INDEX IF NOT EXISTS idx_agent_messages_user_date ON agent_messages (user_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_agent_messages_date ON agent_messages (created_at);
+        `
     }
 ];
 

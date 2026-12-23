@@ -6,7 +6,8 @@ import pool from '../db/database'; // Fix circular dependency
 import { validate } from '../middleware/validate';
 import { invalidateMaintenanceCache, ensureEmergencyToken } from '../middleware/maintenanceMiddleware';
 import { logAdminAction } from '../utils/adminAudit';
-import { invalidatePlatformSettings } from '../utils/platformSettings';
+import { invalidatePlatformSettings, getAgentSettings, AGENT_BORNES } from '../utils/platformSettings';
+import { configModele, modeleConfigure } from '../services/agent/gateway';
 import { validatePassword } from '../utils/passwordUtils';
 import { adminPublicUrl } from '../utils/adminHost';
 import { authService } from '../services/AuthService';
@@ -1189,13 +1190,20 @@ router.put('/settings', adminOnly, validate(settingsRules), async (req: Authenti
         // clés (nom et description de la plateforme, nombre max de biens, rôle par défaut) étaient enregistrées sans effet ; la limite
         // de biens dépend maintenant uniquement du plan d'abonnement. Les clés inconnues sont
         // ignorées sans erreur (un ancien onglet encore ouvert peut les renvoyer).
-        const ALLOWED_SETTINGS = ['allow_registration', 'require_email_verification'];
-        const BOOLEAN_SETTINGS = ['allow_registration', 'require_email_verification'];
+        const BOOLEAN_SETTINGS = ['allow_registration', 'require_email_verification', 'agent_ia_actif'];
+        const ALLOWED_SETTINGS = [...BOOLEAN_SETTINGS, ...Object.keys(AGENT_BORNES)];
         const settings: Record<string, any> = {};
         for (const k of ALLOWED_SETTINGS) {
             if (rawSettings[k] === undefined) continue;
             if (BOOLEAN_SETTINGS.includes(k) && !['true', 'false'].includes(String(rawSettings[k]))) {
                 return res.status(400).json({ message: `Valeur invalide pour ${k}.` });
+            }
+            const bornes = AGENT_BORNES[k as keyof typeof AGENT_BORNES];
+            if (bornes) {
+                const n = Number(rawSettings[k]);
+                if (!Number.isInteger(n) || n < bornes.min || n > bornes.max) {
+                    return res.status(400).json({ message: `Indiquez un nombre entier entre ${bornes.min} et ${bornes.max}.` });
+                }
             }
             settings[k] = rawSettings[k];
         }
@@ -1237,6 +1245,36 @@ router.put('/settings', adminOnly, validate(settingsRules), async (req: Authenti
     } catch (error: any) {
         console.error('Error saving settings:', error);
         res.status(500).json({ message: 'Erreur lors de la sauvegarde.' });
+    }
+});
+
+// GET /api/admin/agent — réglages et mesures de l'assistant IA (30 derniers jours).
+// Aucune question ni réponse n'est renvoyée : l'admin suit l'usage, pas le contenu.
+router.get('/agent', adminOnly, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const [reglages, mesures, mois] = await Promise.all([
+            getAgentSettings(),
+            pool.query(`
+                SELECT COUNT(*)::int AS reponses, COUNT(DISTINCT user_id)::int AS gestionnaires,
+                       COUNT(*) FILTER (WHERE statut = 'refusee')::int AS refusees,
+                       COUNT(*) FILTER (WHERE statut = 'erreur')::int AS erreurs,
+                       COUNT(*) FILTER (WHERE avis = 1)::int AS utiles,
+                       COUNT(*) FILTER (WHERE avis = -1)::int AS inutiles,
+                       ROUND(AVG(duree_ms) FILTER (WHERE statut <> 'erreur') / 1000.0, 1)::float8 AS duree_s
+                  FROM agent_messages WHERE role = 'assistant' AND created_at >= NOW() - INTERVAL '30 days'`),
+            // Même calcul que le plafond de routes/agentRoutes.ts.
+            pool.query(`
+                SELECT COALESCE(SUM(jetons_entree + jetons_sortie), 0)::float8 AS jetons FROM agent_messages
+                 WHERE created_at >= date_trunc('month', NOW() AT TIME ZONE 'Africa/Porto-Novo') AT TIME ZONE 'Africa/Porto-Novo'`),
+        ]);
+        const { modele, url } = configModele();
+        res.json({
+            ...reglages, cleConfiguree: modeleConfigure(), modele, fournisseur: new URL(url).hostname,
+            jetonsUtilises: mois.rows[0].jetons, mesures: mesures.rows[0],
+        });
+    } catch (error) {
+        console.error('Error fetching agent stats:', error);
+        res.status(500).json({ message: "Erreur lors du chargement de l'assistant IA." });
     }
 });
 
