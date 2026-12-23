@@ -2563,3 +2563,19 @@ Mis à jour automatiquement après chaque tâche.
   - Effet visible : un locataire au bail signé retrouve son logement, ses échéances à payer et ses tickets dans son espace.
   - Vérifié sur une base fictive, avant et après : impayés de 255 000 à 390 000 FCFA (total réel), alertes de retard de 1 à 4. L'assistant annonce aussi 390 000 FCFA. Les données de production n'ont pas été consultées.
 - **Remplace / modifie** : corrige l'écart signalé dans T-144
+
+### T-147 : Assistant IA en bulle flottante et déplaçable
+- **Date** : 2026-12-23
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Le bouton « Assistant » de l'en-tête devient une bulle flottante. On la fait glisser (souris, doigt ou flèches du clavier) et elle se colle au côté le plus proche de la zone de contenu. La conversation s'ouvre à côté, dans une fenêtre déplaçable par son titre ; elle reste en plein écran sur téléphone.
+- **Fichiers touchés** : `frontend/src/components/assistant/AssistantFlottant.tsx` (nouveau), `frontend/src/components/assistant/AssistantPanel.tsx`, `frontend/src/layout/DashboardLayout.tsx`, `frontend/src/components/layout/Header.tsx`
+- **Décisions & justifications** :
+  - **Demande produit**, qui remplace le choix de T-144. Le risque signalé alors (bulle qui recouvre des boutons) est réduit : elle est déplaçable et ne sort jamais de la zone de contenu, donc ne couvre ni le menu, ni l'en-tête, ni la barre du bas.
+  - **Aimantée à un côté** : laissée au milieu, elle couvrirait les données.
+  - **Place mémorisée sur l'appareil** sous la forme « côté + proportion », pour rester juste quand l'écran change de taille. Aucune donnée de locataire n'est stockée.
+  - **Sans bibliothèque ajoutée** : événements pointeur du navigateur.
+  - **Sous l'en-tête dans l'ordre d'affichage** : la recherche, les menus de l'en-tête et les fenêtres modales passent devant.
+  - Écran trop bas (téléphone couché) : conversation en plein écran.
+- **Problèmes rencontrés** : À la première ouverture, le clavier ne revenait pas sur le bouton après fermeture ; corrigé. Testé dans Chromium en 1366, 820, 390 et 320 px, à la souris et au doigt simulé ; pas sur un vrai téléphone.
+- **Remplace / modifie** : T-144 (emplacement du bouton et du volet)
