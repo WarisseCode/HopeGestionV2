@@ -2,12 +2,22 @@
 
 Étape 1 du plan (`PLAN_AGENT_IA_GESTIONNAIRE.md`) : l'assistant consulte, il ne modifie rien.
 
-## Activer (modèle gratuit Mistral)
+## Activer (modèle gratuit, chez Groq)
 
-1. Créer un compte sur https://console.mistral.ai, choisir l'offre gratuite et créer une clé.
-2. Dans la console : Admin Console → Privacy, désactiver l'utilisation des données pour l'entraînement.
-3. Sur le VPS, ajouter la clé dans `backend/.env` : `AGENT_API_KEY=…`, puis `pm2 restart hopegestion-backend --update-env`.
-4. Panel admin → Configuration → « Assistant IA des gestionnaires » : activer.
+L'offre gratuite de Mistral ne donne plus accès à l'API (erreur 402 constatée le 23/12/2026).
+
+1. Créer un compte sur https://console.groq.com et créer une clé.
+2. Sur le VPS, dans `backend/.env` :
+   ```
+   AGENT_API_KEY=…
+   AGENT_BASE_URL=https://api.groq.com/openai/v1
+   AGENT_MODEL=openai/gpt-oss-120b
+   ```
+   puis `pm2 restart hopegestion-backend --update-env`.
+3. Panel admin → Plateforme → « Assistant IA des gestionnaires » : activer.
+
+Limites gratuites relevées sur le compte : 100 appels par jour et 8 000 jetons par minute, pour toute
+la plateforme, soit environ 45 questions par jour et 3 par minute. Suffisant pour un essai, pas pour les agences.
 
 Sans clé ou interrupteur éteint, l'assistant est invisible. Il s'éteint au même endroit, sans mise en ligne.
 
@@ -20,6 +30,14 @@ Sans clé ou interrupteur éteint, l'assistant est invisible. Il s'éteint au m�
 
 `backend/scripts/agentEval.ts` pose 20 questions sur une base fictive et compare aux réponses calculées en SQL.
 La base doit s'appeler `…_agent_eval` ; le script refuse toutes les autres.
+
+Avec une offre gratuite, espacer les questions : `EVAL_PAUSE_MS=17000`.
+
+| Date | Modèle | Justes | Refusées | Fausses | Jetons par question | Durée |
+|---|---|---|---|---|---|---|
+| 23/12/2026 | `openai/gpt-oss-120b` (Groq) | 19/20 | 1 | 0 | environ 2 400 | 1,6 s |
+
+Après ajustement des consignes, les 6 questions reposées (2, 16 à 20) sont justes. La série complète n'a pas été rejouée.
 
 ## Garanties et limites
 
