@@ -2517,7 +2517,7 @@ Mis à jour automatiquement après chaque tâche.
 
 ### T-144 : Assistant IA des gestionnaires, étape 1 (consultation), avec un modèle gratuit
 - **Date** : 2026-12-23
-- **Statut** : Terminée
+- **Statut** : Modifiée (voir T-145)
 - **Type** : Fonctionnalité
 - **Description** : Un gestionnaire pose ses questions en français (loyers, retards, bilan, baux, locataire, lots libres, interventions, parc, paiements récents) et reçoit une réponse courte avec une carte de données. L'assistant ne modifie rien. Il est éteint par défaut ; l'admin l'active, fixe les limites et suit l'usage dans Configuration.
 - **Fichiers touchés** : `backend/services/agent/` (`gateway.ts`, `masquage.ts`, `verificateur.ts`, `outils.ts`, `agent.ts`), `backend/routes/agentRoutes.ts`, `backend/routes/adminRoutes.ts`, `backend/utils/platformSettings.ts`, `backend/index.ts`, `backend/scripts/runMigrations.ts` (migration `075_agent_ia`), `backend/scripts/agentEval.ts`, `backend/.env.example`, `backend/tests/services/agent.test.ts`, `backend/tests/services/agent.gateway.test.ts`, `backend/tests/routes/agent.test.ts`, `backend/tests/routes/admin.platform.test.ts`, `frontend/src/api/agentApi.ts`, `frontend/src/components/assistant/`, `frontend/src/components/admin/AgentCard.tsx`, `frontend/src/layout/DashboardLayout.tsx`, `frontend/src/components/layout/Header.tsx`, `frontend/src/pages/admin/AdminSettings.tsx`, `frontend/src/utils/auditLabels.ts`, `docs/suivi/AGENT_IA_MISE_EN_SERVICE.md`
@@ -2533,3 +2533,13 @@ Mis à jour automatiquement après chaque tâche.
   - Aucune clé disponible : **la qualité des réponses d'un vrai modèle n'est pas mesurée**. Un faux modèle local a servi à vérifier la chaîne complète. Sur les 20 questions de la base fictive, les chiffres des outils sont identiques aux références SQL, et aucun nom du portefeuille n'est parti vers le modèle.
   - Écart constaté avec le tableau de bord, non corrigé ici : ses « Impayés » et « contrats actifs » ne comptent que les baux au statut `actif`. Un bail signé en ligne passe à `signe` et en disparaît, ainsi que des alertes de retard et de la génération d'échéances. Les charges n'y sont pas comptées non plus.
 - **Remplace / modifie** : —
+
+### T-145 : Assistant IA, premier essai avec un vrai modèle gratuit (Groq)
+- **Date** : 2026-12-23
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Mistral refuse l'API sur son offre gratuite (erreur 402). L'essai passe chez Groq, modèle `openai/gpt-oss-120b`, par les seules variables d'environnement. Sur 20 questions posées à une base fictive : 19 justes, 1 refusée, aucune fausse. Quatre consignes sont précisées à la suite de cet essai.
+- **Fichiers touchés** : `backend/services/agent/agent.ts`, `backend/scripts/agentEval.ts`, `backend/.env.example`, `docs/suivi/AGENT_IA_MISE_EN_SERVICE.md`
+- **Décisions & justifications** : Groq accepte le format déjà envoyé, donc aucun changement de la passerelle. Consignes : ne jamais demander de « code » à l'utilisateur, ne pas répéter le montant d'une demande d'enregistrement (la réponse était bloquée par le contrôle des chiffres), ne pas citer de page inexistante, rappeler que seul le portefeuille du gestionnaire est visible. Le script d'évaluation peut espacer les questions et n'en poser qu'une partie, pour respecter les limites gratuites.
+- **Problèmes rencontrés** : Offre gratuite limitée à 100 appels par jour pour toute la plateforme : suffisant pour un essai, pas pour les agences. Après l'ajustement, 6 questions ont été reposées (toutes justes), pas les 20.
+- **Remplace / modifie** : T-144 (choix du fournisseur gratuit)

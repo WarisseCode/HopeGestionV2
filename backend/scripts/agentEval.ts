@@ -6,6 +6,8 @@
  *
  * « lancer » interroge un serveur HopeGestion déjà démarré sur cette base (EVAL_API_URL), avec la
  * clé du modèle à évaluer : la même liste sert donc à comparer le modèle gratuit et le suivant.
+ * Les offres gratuites limitent les jetons par minute : EVAL_PAUSE_MS espace les questions, et
+ * EVAL_QUESTIONS="1,4,7" n'en pose que quelques-unes.
  * Refuse toute base dont le nom ne finit pas par « _agent_eval » : jamais la vraie.
  */
 import axios from 'axios';
@@ -107,8 +109,11 @@ async function lancer() {
     const { data } = await axios.post(`${API}/auth/login`, { email: EMAIL, password: MOT_DE_PASSE }, { proxy: false });
     const headers = { Authorization: `Bearer ${data.token || data.accessToken}` };
     const bilan = { juste: 0, refusee: 0, faux: 0, erreur: 0 };
-    let jetons = 0, duree = 0;
+    let jetons = 0, duree = 0, posees = 0;
+    const choix = (process.env.EVAL_QUESTIONS || '').split(',').map(Number).filter(Boolean);
     for (const [i, cas] of CAS.entries()) {
+        if (choix.length && !choix.includes(i + 1)) continue;
+        if (posees++) await new Promise(r => setTimeout(r, Number(process.env.EVAL_PAUSE_MS) || 0));
         const { data: r } = await axios.post(`${API}/agent/messages`, { message: cas.q }, { headers, proxy: false });
         const m = await un('SELECT outils, contenu_modele, jetons_entree + jetons_sortie AS jetons, duree_ms FROM agent_messages WHERE id = $1', [r.message.id]);
         jetons += m.jetons; duree += m.duree_ms;
@@ -122,8 +127,8 @@ async function lancer() {
         console.log(`\n${i + 1}. [${etat.toUpperCase()}] ${cas.q}\n   → ${r.message.contenu.replace(/\n/g, ' ')}\n   outils : ${m.outils.join(', ') || 'aucun'}`
             + (manque.length ? `\n   manque : ${manque.join(', ')}` : '') + (trop.length ? `\n   interdit : ${trop.join(', ')}` : ''));
     }
-    console.log(`\nJustes ${bilan.juste}/${CAS.length} · refusées ${bilan.refusee} · fausses ${bilan.faux} · erreurs ${bilan.erreur}`);
-    console.log(`Jetons par question : ${Math.round(jetons / CAS.length)} · durée moyenne : ${(duree / CAS.length / 1000).toFixed(1)} s`);
+    console.log(`\nJustes ${bilan.juste}/${posees} · refusées ${bilan.refusee} · fausses ${bilan.faux} · erreurs ${bilan.erreur}`);
+    console.log(`Jetons par question : ${Math.round(jetons / posees)} · durée moyenne : ${(duree / posees / 1000).toFixed(1)} s`);
 }
 
 (async () => {
