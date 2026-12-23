@@ -43,6 +43,13 @@ Style : français simple, vouvoiement, 1 à 4 phrases, sans tableau ni mise en f
 // affirmation sur les données, inacceptable si aucun outil n'a répondu.
 const AFFIRMATION_GLOBALE = /(?<!\p{L})(?:aucune? (?:locataire|loyer|bail|lot|impay|retard|intervention|plainte|paiement|propri|immeuble)|pas d['e] ?(?:impay|retard)|tous (?:les|vos) (?:locataires|loyers|lots|baux)|personne n|tout le monde)/iu;
 
+// « le code du locataire » est un détail interne : la consigne 3 l'interdit, mais le modèle l'écrit
+// quand même parfois. On remplace au lieu de redemander, pour ne pas payer une réponse de plus.
+// Les vrais « codes » (civil, foncier, postal…) sont gardés. À appliquer AVANT `demasquer` :
+// un nom ou un immeuble qui contiendrait ce mot n'est donc jamais modifié.
+const MOT_CODE = /(?<!\p{L})(c)ode(s?)(?!\p{L})(?!\s+(?:civil|foncier|postal|postaux|pénal|général|promo|du travail|du numérique|des impôts|de procédure|de commerce|secret))/giu;
+export const sansMotCode = (texte: string): string => texte.replace(MOT_CODE, (_, c: string, pluriel: string) => `${c === 'C' ? 'N' : 'n'}om${pluriel}`);
+
 export async function repondre(p: {
     question: string; historique: Echange[]; appeler: AppelModele; maintenant?: Date;
     /** GET sur l'API de HopeGestion avec le jeton de l'utilisateur. */
@@ -118,7 +125,8 @@ export async function repondre(p: {
             const sansSource = !donneesLues && AFFIRMATION_GLOBALE.test(texte);
             if (texte && !inconnus.length && !faux.length && !sansSource) {
                 res.cartes = res.cartes.slice(0, MAX_CARTES);
-                return finir('ok', annuaire.demasquer(texte), texte);
+                const propre = sansMotCode(texte);
+                return finir('ok', annuaire.demasquer(propre), propre);
             }
             if (relance) break;
             relance = true;

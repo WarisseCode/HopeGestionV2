@@ -1,6 +1,7 @@
 // backend/services/RentPaymentService.ts
 // Service for handling online rent payments via FedaPay
 
+import { bailEnVigueur } from '../utils/loyersDuMois';
 import pool from '../db/database';
 import { fedapayService } from './fedapayService';
 import { receiptService } from './ReceiptService';
@@ -456,7 +457,7 @@ export class RentPaymentService {
 
         // 2. Find active lease(s)
         const leasesRes = await pool.query(
-            "SELECT id FROM leases WHERE tenant_id = $1 AND statut = 'actif'",
+            `SELECT l.id FROM leases l WHERE l.tenant_id = $1 AND ${bailEnVigueur('l')}`,
             [tenantId]
         );
 

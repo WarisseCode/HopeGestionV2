@@ -3,6 +3,7 @@ import { body, param } from 'express-validator';
 // Exception documentée — pool autorisé UNIQUEMENT pour les
 // routes locataires sans owner_id ou routes mixtes résolvant en aval le owner_id.
 // Pour le reste, (routes gestionnaires), utiliser absolument req.dbClient
+import { bailEnVigueur } from '../utils/loyersDuMois';
 import pool from '../db/database';
 import { protect } from '../middleware/authMiddleware';
 import { tenantGuard } from '../middleware/tenantGuard';
@@ -67,7 +68,7 @@ router.get('/', protect, tenantGuard, async (req: any, res) => {
             LEFT JOIN lots l ON t.lot_id = l.id
             LEFT JOIN buildings b ON l.building_id = b.id
             LEFT JOIN providers p ON t.provider_id = p.id
-            LEFT JOIN leases le ON l.id = le.lot_id AND le.statut = 'actif'
+            LEFT JOIN leases le ON l.id = le.lot_id AND ${bailEnVigueur('le')}
             LEFT JOIN tenants tn ON le.tenant_id = tn.id
         `;
 
@@ -129,7 +130,7 @@ router.get('/tenant', protect, async (req: any, res) => {
              JOIN lots l ON t.lot_id = l.id
              JOIN buildings b ON l.building_id = b.id
              LEFT JOIN providers p ON t.provider_id = p.id
-             JOIN leases le ON l.id = le.lot_id AND le.tenant_id = $1 AND le.statut = 'actif'
+             JOIN leases le ON l.id = le.lot_id AND le.tenant_id = $1 AND ${bailEnVigueur('le')}
              ORDER BY t.date_creation DESC`,
             [tenantId]
         );

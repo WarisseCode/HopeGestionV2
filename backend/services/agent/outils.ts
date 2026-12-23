@@ -38,6 +38,7 @@ const lireDate = (v: unknown): Date | null => {
     return Number.isNaN(d.getTime()) ? null : jourLocal(d);
 };
 const joursEntre = (a: Date, b: Date) => Math.round((jourLocal(b).getTime() - jourLocal(a).getTime()) / 86_400_000);
+// Même règle que utils/loyersDuMois.ts (tableau de bord, alertes) : à modifier ensemble.
 const estEnCours = (bail: any) => ['actif', 'signe'].includes(bail.statut) && bail.type_contrat !== 'vente' && bail.type_contrat !== 'reservation';
 const lienBail = (id: number) => `/dashboard/locations/${id}`;
 
@@ -90,7 +91,7 @@ export async function loyersDuMois(ctx: Contexte, p: ReturnType<typeof periode>)
         return m;
     };
     const ech = parBail(echeances), libres = parBail(payments.filter((x: any) =>
-        String(x.type).toLowerCase() === 'loyer' && x.schedule_id == null));
+        ['loyer', 'charges'].includes(String(x.type).toLowerCase()) && x.schedule_id == null));
     const aujourdhui = jourLocal(ctx.maintenant);
 
     return locations

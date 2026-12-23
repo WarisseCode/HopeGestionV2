@@ -3,6 +3,7 @@
 // PAS de nouvelle connexion pool. generateMonthlySchedules est l'exception car il s'exécute
 // hors tenantGuard (pas de dbClient disponible dans la route).
 
+import { bailAvecLoyer } from '../utils/loyersDuMois';
 import pool from '../db/database';
 import { PoolClient } from 'pg';
 import { receiptService } from './ReceiptService';
@@ -526,11 +527,15 @@ export class FinanceService {
             const endDate   = new Date(year, month, 0);
 
             const leasesRes = await client.query(`
-                SELECT id, loyer_actuel, charges_mensuelles, jour_echeance, tenant_id
-                FROM leases
-                WHERE statut = 'actif'
-                AND owner_id = ANY($3::int[])
-                AND date_debut <= $1 AND (date_fin IS NULL OR date_fin >= $2)
+                SELECT l.id, l.loyer_actuel, l.charges_mensuelles, l.jour_echeance, l.tenant_id
+                FROM leases l
+                WHERE ${bailAvecLoyer('l')}
+                AND l.owner_id = ANY($3::int[])
+                AND l.date_debut <= $1 AND (l.date_fin IS NULL OR l.date_fin >= $2)
+                -- Bail échelonné dont l'échéancier court encore : ses échéances existent déjà.
+                -- En ajouter une par mois (plan trimestriel, par exemple) facturerait deux fois.
+                AND NOT (l.type_paiement = 'echelonne' AND EXISTS (
+                    SELECT 1 FROM payment_schedules ps WHERE ps.lease_id = l.id AND ps.due_date >= $2))
             `, [endDate, startDate, effectiveOwnerIds]);
 
             let generatedCount = 0;

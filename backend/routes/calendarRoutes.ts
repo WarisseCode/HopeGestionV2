@@ -1,5 +1,6 @@
 import express, { Response } from 'express';
 import { body, param } from 'express-validator';
+import { bailEnVigueur } from '../utils/loyersDuMois';
 import pool from '../db/database';
 import { protect } from '../middleware/authMiddleware';
 import { validate } from '../middleware/validate';
@@ -88,7 +89,7 @@ router.get('/', protect, async (req: any, res) => {
              JOIN tenants tn ON l.tenant_id = tn.id
              JOIN lots lot ON l.lot_id = lot.id
              WHERE l.owner_id = $1
-             AND l.statut = 'actif'`,
+             AND ${bailEnVigueur('l')}`,
             [ownerId]
         );
 

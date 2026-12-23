@@ -74,7 +74,7 @@ const SITUATION = `WITH s AS (
            COALESCE(e.total, l.loyer_actuel + COALESCE(l.charges_mensuelles, 0)) AS attendu, COALESCE(e.paye, 0) + COALESCE(p.paye, 0) AS paye
       FROM leases l JOIN tenants t ON t.id = l.tenant_id
       LEFT JOIN LATERAL (SELECT SUM(total_amount) total, SUM(amount_paid) paye FROM payment_schedules WHERE lease_id = l.id AND date_trunc('month', due_date) = date_trunc('month', CURRENT_DATE)) e ON TRUE
-      LEFT JOIN LATERAL (SELECT SUM(montant) paye FROM payments WHERE lease_id = l.id AND schedule_id IS NULL AND statut = 'valide' AND type = 'loyer' AND date_trunc('month', date_paiement) = date_trunc('month', CURRENT_DATE)) p ON TRUE
+      LEFT JOIN LATERAL (SELECT SUM(montant) paye FROM payments WHERE lease_id = l.id AND schedule_id IS NULL AND statut = 'valide' AND type IN ('loyer', 'charges') AND date_trunc('month', date_paiement) = date_trunc('month', CURRENT_DATE)) p ON TRUE
      WHERE l.owner_id IN ${MES} AND l.statut IN ('actif', 'signe') AND l.deleted_at IS NULL)`;
 const v = async (sql: string) => String(Math.round(Number(Object.values(await un(sql))[0])));
 

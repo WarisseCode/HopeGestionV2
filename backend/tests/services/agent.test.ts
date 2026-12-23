@@ -8,7 +8,7 @@ import { Annuaire } from '../../services/agent/masquage';
 import { Preuves } from '../../services/agent/verificateur';
 import { ErreurApi, loyersDuMois } from '../../services/agent/outils';
 import { AppelModele, ErreurModele, MessageModele } from '../../services/agent/gateway';
-import { repondre } from '../../services/agent/agent';
+import { repondre, sansMotCode } from '../../services/agent/agent';
 
 const MAINTENANT = new Date(2026, 11, 23, 10);
 const jour = (a: number, m: number, j: number) => new Date(a, m - 1, j).toISOString(); // comme pg → JSON
@@ -96,6 +96,14 @@ describe('Loyers du mois', () => {
         });
         expect((await calculer(d))[1]).toEqual([2, 90000, 40000, 50000, 'en retard']);
     });
+    it('bail signé en ligne compté, et charges encaissées à part comptées comme payées', async () => {
+        const d = donnees({
+            '/locations': { locations: [bail(1, 12, 'A', 'B', { statut: 'signe' })] },
+            '/finances?start_date=2026-12-01&end_date=2026-12-31&statut=valide': { payments: [
+                { lease_id: 1, amount: '80000', type: 'loyer', schedule_id: null }, { lease_id: 1, amount: '5000', type: 'charges', schedule_id: null }] },
+        });
+        expect(await calculer(d)).toEqual([[1, 85000, 85000, 0, 'payé']]);
+    });
     it('ignore les baux terminés, les ventes, et les baux échelonnés sans échéance ce mois-ci', async () => {
         const d = donnees({ '/locations': { locations: [bail(1, 12, 'A', 'B', { statut: 'resilie' }), bail(2, 15, 'A', 'B', { type_contrat: 'vente' }), bail(3, 18, 'A', 'B', { type_paiement: 'echelonne' })] } });
         expect(await calculer(d)).toEqual([]);
@@ -109,6 +117,13 @@ describe('Réponse complète', () => {
         expect(r).toMatchObject({ statut: 'ok', texte: 'Koffi DOSSOU doit 85 000 FCFA.', texteModele: 'LOC_15 doit 85 000 FCFA.', outils: ['loyers_du_mois'], jetonsEntree: 200 });
         expect(r.cartes[0]!.lignes).toEqual([expect.objectContaining({ titre: 'Koffi DOSSOU', valeur: '85 000 FCFA', ton: 'alerte' })]);
         expect(JSON.stringify(m.recus)).not.toMatch(/dossou|agbodjan|koffi|gede|tchan/i);
+    });
+    it('le mot « code » ne parvient jamais au gestionnaire, sans nouvel appel au modèle', async () => {
+        const m = modele('Indiquez le nom du locataire ou le code concerné.');
+        expect(await poser('Aide-moi', m)).toMatchObject({ statut: 'ok', texte: 'Indiquez le nom du locataire ou le nom concerné.' });
+        expect(m.recus).toHaveLength(1);
+        expect(sansMotCode('Codes : LOC_12')).toBe('Noms : LOC_12');
+        expect(sansMotCode('Le Code foncier et le code postal, sans décodeur')).toBe('Le Code foncier et le code postal, sans décodeur');
     });
     it('chiffre inventé deux fois : jeté, et les données calculées sont montrées', async () => {
         const m = modele(['loyers_du_mois', {}], 'Il manque 123 456 FCFA.', 'Il manque 654 321 FCFA.');
