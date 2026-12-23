@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
 import { useUser } from '../contexts/UserContext';
@@ -7,13 +7,11 @@ import { getEtatAgent } from '../api/agentApi';
 import Sidebar from '../components/layout/Sidebar';
 import Header from '../components/layout/Header';
 import BottomNav from '../components/layout/BottomNav';
+import AssistantFlottant from '../components/assistant/AssistantFlottant';
 import { useMobile } from '../hooks/useMobile';
 import { useTranslation } from 'react-i18next';
 import { buildDashboardMenu, buildAccountMenu } from '../components/layout/dashboardMenu';
 import { resolveBreadcrumb } from '../components/layout/navMatching';
-
-// Chargé à la première ouverture seulement : aucun poids pour les autres comptes.
-const AssistantPanel = lazy(() => import('../components/assistant/AssistantPanel'));
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -53,8 +51,9 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
   }, []);
 
   // Assistant IA : seulement pour un gestionnaire, et si l'admin l'a activé. En cas d'échec le
-  // bouton n'apparaît pas ; le reste du tableau de bord n'en dépend jamais.
-  const [assistant, setAssistant] = useState({ actif: false, monte: false, ouvert: false, restants: null as number | null });
+  // bulle n'apparaît pas ; le reste du tableau de bord n'en dépend jamais.
+  const [assistant, setAssistant] = useState({ actif: false, restants: null as number | null });
+  const zoneContenu = useRef<HTMLElement>(null);
   const isGestionnaire = userProfile?.role === 'gestionnaire';
   useEffect(() => {
     if (!isGestionnaire) return;
@@ -116,12 +115,12 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
               breadcrumb={breadcrumb}
               userProfile={userProfile}
               onLogout={onLogout}
-              onOpenAssistant={isGestionnaire && assistant.actif ? () => setAssistant(a => ({ ...a, monte: true, ouvert: true })) : undefined}
           />
         </div>
 
         {/* Content Scroll Area */}
         <main 
+          ref={zoneContenu}
           id="onboarding-main-content"
           className={`flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 relative scrollbar-thin scrollbar-thumb-base-300`}
         >
@@ -142,17 +141,13 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
 
       </div>
 
-      {/* Reste monté une fois ouvert : fermer le volet ou changer de page garde la réponse en cours */}
-      {isGestionnaire && assistant.monte && (
-        <Suspense fallback={null}>
-          <AssistantPanel
-            ouvert={assistant.ouvert}
-            isMobile={isMobile}
-            restants={assistant.restants}
-            onRestants={restants => setAssistant(a => ({ ...a, restants }))}
-            onClose={() => setAssistant(a => ({ ...a, ouvert: false }))}
-          />
-        </Suspense>
+      {isGestionnaire && assistant.actif && (
+        <AssistantFlottant
+          zone={zoneContenu}
+          isMobile={isMobile}
+          restants={assistant.restants}
+          onRestants={restants => setAssistant(a => ({ ...a, restants }))}
+        />
       )}
     </div>
   );

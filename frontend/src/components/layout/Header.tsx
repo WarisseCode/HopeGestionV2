@@ -2,7 +2,7 @@
 // frontend/src/components/layout/Header.tsx
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Search, Home, ChevronRight, Settings, Crown, Sun, Moon, Sparkles } from 'lucide-react';
+import { Search, Home, ChevronRight, Settings, Crown, Sun, Moon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import NotificationBell from '../NotificationBell';
 import SubscriptionBadge from '../SubscriptionBadge';
@@ -17,11 +17,9 @@ interface HeaderProps {
   breadcrumb: Crumb[];
   userProfile: any;
   onLogout: () => void;
-  /** Ouvre l'assistant IA ; absent quand il n'est pas disponible pour ce compte. */
-  onOpenAssistant?: () => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ breadcrumb, userProfile, onLogout, onOpenAssistant }) => {
+const Header: React.FC<HeaderProps> = ({ breadcrumb, userProfile, onLogout }) => {
   const { t } = useTranslation();
   const [theme, setTheme] = React.useState<'hopegestion' | 'dark'>('hopegestion');
   const [isSearchOpen, setIsSearchOpen] = React.useState(false);
@@ -95,15 +93,6 @@ const Header: React.FC<HeaderProps> = ({ breadcrumb, userProfile, onLogout, onOp
 
         {/* Right: Actions — jamais comprimées (thème, notifications, avatar toujours visibles) */}
         <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-            {/* Dans l'en-tête et non en bulle flottante : une bulle recouvrirait les boutons
-                d'action en bas à droite des pages et la barre du bas sur mobile. */}
-            {onOpenAssistant && (
-              <button onClick={onOpenAssistant} className="btn btn-sm btn-primary gap-1.5 rounded-full px-3" aria-label="Ouvrir l'assistant">
-                <Sparkles size={16} aria-hidden="true" />
-                <span className="hidden sm:inline">Assistant</span>
-              </button>
-            )}
-
             {/* Search (Desktop only) */}
             <button 
                 onClick={() => setIsSearchOpen(true)}

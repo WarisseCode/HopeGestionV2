@@ -1,5 +1,5 @@
-// Panneau de l'assistant IA des gestionnaires : volet à droite sur ordinateur (la page reste
-// utilisable à côté), plein écran sur mobile. L'historique est lu sur le serveur ; rien n'est
+// Conversation avec l'assistant IA des gestionnaires : fenêtre flottante sur ordinateur (place et
+// taille données par AssistantFlottant, la page reste utilisable), plein écran sur mobile. L'historique est lu sur le serveur ; rien n'est
 // gardé dans le navigateur, car il contient des noms et des montants de locataires.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Send, Sparkles, SquarePen, ThumbsDown, ThumbsUp, X } from 'lucide-react';
@@ -15,9 +15,15 @@ const EXEMPLES = [
 ];
 const heure = (iso: string) => new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-interface Props { ouvert: boolean; isMobile: boolean; restants: number | null; onRestants: (n: number) => void; onClose: () => void }
+interface Props {
+  ouvert: boolean; isMobile: boolean;
+  style?: React.CSSProperties;
+  /** Gestes de déplacement, posés sur la barre de titre. */
+  poignee?: React.HTMLAttributes<HTMLElement>;
+  restants: number | null; onRestants: (n: number) => void; onClose: () => void;
+}
 
-const AssistantPanel: React.FC<Props> = ({ ouvert, isMobile, restants, onRestants, onClose }) => {
+const AssistantPanel: React.FC<Props> = ({ ouvert, isMobile, style, poignee, restants, onRestants, onClose }) => {
   const [messages, setMessages] = useState<MessageAgent[]>([]);
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [chargement, setChargement] = useState<'en cours' | 'fait' | 'échec'>('en cours');
@@ -41,13 +47,11 @@ const AssistantPanel: React.FC<Props> = ({ ouvert, isMobile, restants, onRestant
   }, []);
   useEffect(() => { charger(); }, [charger]);
 
-  // À l'ouverture, le clavier va dans le panneau ; à la fermeture il revient où il était.
+  // À l'ouverture, le clavier va dans la conversation (AssistantFlottant le rend à la bulle ensuite).
   useEffect(() => {
     if (!ouvert) return;
-    const avant = document.activeElement as HTMLElement | null;
     // Sur téléphone, viser le champ ouvrirait le clavier par-dessus la conversation.
     (isMobile ? panneau.current : champ.current)?.focus();
-    return () => avant?.focus?.();
   }, [ouvert, isMobile]);
 
   useEffect(() => { if (ouvert) fin.current?.scrollIntoView({ block: 'end' }); }, [messages, attente, erreur, ouvert, chargement]);
@@ -94,9 +98,11 @@ const AssistantPanel: React.FC<Props> = ({ ouvert, isMobile, restants, onRestant
       tabIndex={-1}
       hidden={!ouvert}
       onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
-      className={ouvert ? 'fixed inset-0 z-50 flex flex-col bg-base-200 outline-none md:left-auto md:w-[420px] md:border-l md:border-base-300 md:shadow-xl' : undefined}
+      style={style}
+      // z-[15] sur ordinateur : recherche, menus de l'en-tête et fenêtres modales passent devant.
+      className={ouvert ? `fixed flex flex-col bg-base-200 outline-none ${isMobile ? 'inset-0 z-50' : 'z-[15] rounded-2xl border border-base-300 shadow-2xl overflow-hidden'}` : undefined}
     >
-      <header className="flex items-center gap-2 h-16 px-4 bg-base-100 border-b border-base-300 shrink-0">
+      <header {...poignee} title={poignee && 'Glisser pour déplacer'} className={`flex items-center gap-2 px-4 bg-base-100 border-b border-base-300 shrink-0 ${poignee ? 'h-14 cursor-move touch-none select-none' : 'h-16'}`}>
         <Sparkles size={20} className="text-primary shrink-0" aria-hidden="true" />
         <h2 className="font-bold flex-1 min-w-0 truncate">Assistant</h2>
         <button type="button" onClick={nouvelle} disabled={!!attente || !messages.length} className="btn btn-ghost btn-circle" aria-label="Nouvelle conversation" title="Nouvelle conversation"><SquarePen size={19} /></button>
