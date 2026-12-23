@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
 import { useUser } from '../contexts/UserContext';
 import { getAlerts } from '../api/alertApi';
+import { getEtatAgent } from '../api/agentApi';
 import Sidebar from '../components/layout/Sidebar';
 import Header from '../components/layout/Header';
 import BottomNav from '../components/layout/BottomNav';
@@ -10,6 +11,9 @@ import { useMobile } from '../hooks/useMobile';
 import { useTranslation } from 'react-i18next';
 import { buildDashboardMenu, buildAccountMenu } from '../components/layout/dashboardMenu';
 import { resolveBreadcrumb } from '../components/layout/navMatching';
+
+// Chargé à la première ouverture seulement : aucun poids pour les autres comptes.
+const AssistantPanel = lazy(() => import('../components/assistant/AssistantPanel'));
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -47,6 +51,19 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
     };
     fetchAlertsCount();
   }, []);
+
+  // Assistant IA : seulement pour un gestionnaire, et si l'admin l'a activé. En cas d'échec le
+  // bouton n'apparaît pas ; le reste du tableau de bord n'en dépend jamais.
+  const [assistant, setAssistant] = useState({ actif: false, monte: false, ouvert: false, restants: null as number | null });
+  const isGestionnaire = userProfile?.role === 'gestionnaire';
+  useEffect(() => {
+    if (!isGestionnaire) return;
+    let annule = false;
+    getEtatAgent()
+      .then(e => { if (!annule) setAssistant(a => ({ ...a, actif: e.actif, restants: e.restants ?? null })); })
+      .catch(() => undefined);
+    return () => { annule = true; };
+  }, [isGestionnaire]);
 
   const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
 
@@ -99,6 +116,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
               breadcrumb={breadcrumb}
               userProfile={userProfile}
               onLogout={onLogout}
+              onOpenAssistant={isGestionnaire && assistant.actif ? () => setAssistant(a => ({ ...a, monte: true, ouvert: true })) : undefined}
           />
         </div>
 
@@ -123,6 +141,19 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
         </main>
 
       </div>
+
+      {/* Reste monté une fois ouvert : fermer le volet ou changer de page garde la réponse en cours */}
+      {isGestionnaire && assistant.monte && (
+        <Suspense fallback={null}>
+          <AssistantPanel
+            ouvert={assistant.ouvert}
+            isMobile={isMobile}
+            restants={assistant.restants}
+            onRestants={restants => setAssistant(a => ({ ...a, restants }))}
+            onClose={() => setAssistant(a => ({ ...a, ouvert: false }))}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

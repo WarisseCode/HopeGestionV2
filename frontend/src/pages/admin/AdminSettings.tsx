@@ -15,6 +15,7 @@ import { apiCall } from '../../utils/apiUtils';
 import toast from 'react-hot-toast';
 import MaintenanceCard from '../../components/admin/MaintenanceCard';
 import TeamInviteCard from '../../components/admin/TeamInviteCard';
+import AgentCard from '../../components/admin/AgentCard';
 
 interface PlatformSettings {
   allowRegistration: boolean;
@@ -171,6 +172,8 @@ const AdminSettings: React.FC = () => {
         <MaintenanceCard />
         <TeamInviteCard />
       </div>
+
+      <AgentCard />
 
       {!loadError && <>
       {/* Email Configuration */}

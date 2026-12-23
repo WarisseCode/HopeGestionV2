@@ -307,9 +307,11 @@ app.use('/api/service-contracts', protect, serviceContractRoutes);
 // Module XIV - Tâches & Messages
 import taskRoutes from './routes/taskRoutes';
 import messageRoutes from './routes/messageRoutes';
+import agentRoutes from './routes/agentRoutes';
 
 app.use('/api/tasks', protect, taskRoutes);
 app.use('/api/messages', protect, messageRoutes);
+app.use('/api/agent', protect, agentRoutes); // assistant IA des gestionnaires
 
 // Routes Abonnements (Subscriptions)
 import subscriptionRoutes from './routes/subscriptionRoutes';

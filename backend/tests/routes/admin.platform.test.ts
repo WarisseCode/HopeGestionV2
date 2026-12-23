@@ -11,6 +11,7 @@ jest.mock('../../services/AuditService', () => ({ AuditService: { log: jest.fn()
 jest.mock('../../services/AuthService', () => ({ authService: { forgotPassword: jest.fn() } }));
 jest.mock('../../middleware/maintenanceMiddleware', () => ({ invalidateMaintenanceCache: jest.fn(), ensureEmergencyToken: jest.fn() }));
 jest.mock('../../utils/platformSettings', () => ({
+    ...jest.requireActual('../../utils/platformSettings'),
     invalidatePlatformSettings: jest.fn(),
     isRegistrationOpen: jest.fn().mockResolvedValue(true),
     isEmailVerificationRequired: jest.fn().mockResolvedValue(true),
@@ -85,6 +86,17 @@ describe('réglages de plateforme', () => {
         const res = await request(app).put('/api/admin/settings').set(auth('admin')).send({ settings: { allow_registration: 'peut-etre' } });
         expect(res.status).toBe(400);
         expect(wrote()).toBe(false);
+    });
+
+    it.each([['agent_ia_messages_jour', '0'], ['agent_ia_messages_jour', '2.5'], ['agent_ia_jetons_mois', 'abc'], ['agent_ia_actif', 'oui']])(
+        'PUT : réglage de l\'assistant IA hors bornes (%s = %s) → 400, rien d\'écrit', async (cle, valeur) => {
+            const res = await request(app).put('/api/admin/settings').set(auth('admin')).send({ settings: { [cle]: valeur } });
+            expect(res.status).toBe(400);
+            expect(wrote()).toBe(false);
+        });
+
+    it('GET /agent : réservé à l\'administrateur', async () => {
+        expect((await request(app).get('/api/admin/agent').set(auth('direction'))).status).toBe(403);
     });
 
     it('PUT : uniquement des clés inconnues → 400', async () => {
