@@ -226,13 +226,12 @@ describe('GET /api/public/lots — données réelles uniquement', () => {
         expect(empty.description).toBe('Studio');
     });
 
-    it('détail d\'un immeuble entier : plus de ville ni de coordonnées par défaut', async () => {
+    it("ancien lien « b-<immeuble> » d'un immeuble loué par lots : 404, plus réservable (T-150)", async () => {
         client.query
             .mockResolvedValueOnce({ rows: [] }) // set_config
-            .mockResolvedValueOnce({ rows: [] }) // pas de lot technique : immeuble « par lots » (ancien lien b-)
-            .mockResolvedValueOnce({ rows: [{ id: 4, nom: 'Immeuble X', ville: null, latitude: null, longitude: null }] });
+            .mockResolvedValueOnce({ rows: [] }); // aucun lot « immeuble entier » proposé au public
         const res = await request(app).get('/api/public/lots/b-4');
-        expect(res.status).toBe(200);
-        expect(res.body).toMatchObject({ ville: '', latitude: null, longitude: null });
+        expect(res.status).toBe(404);
+        expect(client.query.mock.calls[1][0]).toContain('b.id = $1 AND l.est_immeuble_entier');
     });
 });

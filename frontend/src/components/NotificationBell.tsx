@@ -1,6 +1,7 @@
 // frontend/src/components/NotificationBell.tsx
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { Bell, Check, Trash2, X } from 'lucide-react';
+import { Bell, Check } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { apiCall } from '../utils/apiUtils';
 import { API_URL as BASE_URL } from '../config';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -10,6 +11,7 @@ interface Notification {
   type: string;
   title: string;
   message: string;
+  link?: string | null;
   is_read: boolean;
   created_at: string;
 }
@@ -172,6 +174,16 @@ const NotificationBell: React.FC = () => {
                           <p className="text-xs text-base-content/60 mt-0.5 break-words">
                             {notification.message}
                           </p>
+                          {/* « /dashboard » : lien par défaut des anciennes notifications, sans intérêt ici */}
+                          {notification.link?.startsWith('/dashboard/') && (
+                            <Link
+                              to={notification.link}
+                              onClick={() => { if (!notification.is_read) markAsRead(notification.id); setIsOpen(false); }}
+                              className="inline-block mt-1.5 py-1 text-xs font-semibold text-primary hover:underline"
+                            >
+                              Voir la demande
+                            </Link>
+                          )}
                           <p className="text-[10px] text-base-content/50 mt-2">
                             {new Date(notification.created_at).toLocaleString('fr-FR')}
                           </p>

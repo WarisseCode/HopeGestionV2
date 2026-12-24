@@ -2601,3 +2601,19 @@ Mis à jour automatiquement après chaque tâche.
   - Un seul renouvellement de session à la fois : le jeton de renouvellement change à chaque usage, deux demandes simultanées pouvaient effacer une session valable.
   - Inscription Google inachevée : « Mon espace » mène à la page qui la termine.
 - **Problèmes rencontrés** : `GET /auth/profile` et `/permissions/*` répondaient 403 pour un jeton expiré, alors que seul le 401 déclenche le renouvellement (règle déjà suivie par `authMiddleware`). Corrigé en 401 ; un jeton falsifié reste en 403. Reste à décider : la connexion Google sur le web dure 24 h, sans renouvellement, contre 7 jours avec un mot de passe.
+
+### T-150 : Réservation en ligne fiabilisée (suite de l'analyse de « Biens disponibles »)
+- **Date** : 2026-12-24
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : L'analyse de `/biens-disponibles` a montré que la réservation en ligne acceptait des demandes invalides et pouvait rattacher une demande au client d'une autre agence. La demande est maintenant contrôlée, limitée à l'agence du bien, et les gestionnaires reçoivent une notification avec un lien. La page de réservation signale un bien indisponible au lieu d'afficher un faux bien.
+- **Fichiers touchés** : `backend/utils/reservationPublique.ts` (nouveau), `backend/routes/reservationRoutes.ts`, `backend/routes/publicRoutes.ts`, `backend/tests/utils/reservationPublique.test.ts` (nouveau), `backend/tests/routes/reservation.public.test.ts` (nouveau), `backend/tests/routes/lotDetails.test.ts`, `frontend/src/pages/public/PublicReservation.tsx`, `frontend/src/components/NotificationBell.tsx`
+- **Décisions & justifications** :
+  - Une seule règle « bien proposé au public » pour la fiche et la réservation, identique à celle de la liste : un lien direct ne permet plus de voir ou de réserver un bien occupé, supprimé ou non publié. Les anciens liens d'immeubles loués par lots ne sont plus réservables.
+  - Client recherché par téléphone dans l'agence du bien uniquement. Un nom différent de celui de la fiche est signalé dans la demande.
+  - Téléphone enregistré au format international (Bénin par défaut), exigé par les liens WhatsApp. Date d'entrée d'aujourd'hui à un an.
+  - Nouveau visiteur enregistré avec le type « Prospect », qui devient « Locataire » à la création du bail.
+  - Même client et même bien : la demande en attente est renvoyée, pas dupliquée (verrou consultatif contre le double clic). 10 demandes acceptées par heure et par connexion, car beaucoup d'abonnés mobiles partagent une adresse IP.
+  - Référence tirée de l'identifiant de la ligne : l'ancien compteur redonnait un numéro déjà pris après la création d'un bail.
+  - Le nom du propriétaire n'est plus renvoyé par la fiche publique.
+- **Problèmes rencontrés** : un test vérifiait l'ancien lien d'immeuble loué par lots ; il vérifie désormais le refus. Reste à décider : les conditions de réservation annoncent un acompte immédiat de 5 % du montant total du bien, alors que la page parle de 5 % du loyer mensuel à régler avec le gestionnaire ; le délai de 48 h affiché n'est appliqué nulle part. Restent aussi les étapes 2 (boutons, partage, recherche) et 3 (améliorations) de l'analyse.

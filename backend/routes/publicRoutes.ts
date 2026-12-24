@@ -6,6 +6,7 @@ import pool from '../db/database';
 import { getMaintenanceStatus, emergencyDisableMaintenance } from '../middleware/maintenanceMiddleware';
 import { lotEquipementLabels } from '../utils/lotEquipements';
 import { sanitizePhotosPubliques, toStringArray, detailLabels } from '../utils/immeubleMode';
+import { LOT_PROPOSE_AU_PUBLIC } from '../utils/reservationPublique';
 
 const router = Router();
 
@@ -198,65 +199,11 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'ID requis' });
         }
 
-        let isBuilding = id.startsWith('b-');
-        let dbId = isBuilding ? parseInt(id.replace('b-', '')) : parseInt(id);
-
-        if (isNaN(dbId)) {
+        // Ancien lien « b-<immeuble> » : valable seulement pour un immeuble loué en entier, dont on
+        // sert le lot technique (même contenu que la page publique, réservation possible).
+        const [, prefixe, numero] = id.match(/^(b-)?(\d{1,9})$/) || [];
+        if (!numero) {
             return res.status(400).json({ message: 'ID invalide' });
-        }
-
-        // Ancien lien « b-<immeuble> » : si l'immeuble est loué en entier, on sert la fiche
-        // de son lot technique (même contenu que la page publique, réservation possible).
-        if (isBuilding) {
-            const unique = await client.query(
-                `SELECT l.id FROM lots l JOIN buildings b ON b.id = l.building_id
-                  WHERE b.id = $1 AND b.mode_location = 'entier' AND l.est_immeuble_entier AND l.deleted_at IS NULL
-                  LIMIT 1`,
-                [dbId]
-            );
-            if (unique.rows[0]?.id) {
-                isBuilding = false;
-                dbId = unique.rows[0].id;
-            }
-        }
-
-        if (isBuilding) {
-            const buildingResult = await client.query(`
-                SELECT b.*, o.name as proprietaire_nom
-                FROM buildings b
-                LEFT JOIN owners o ON b.owner_id = o.id
-                WHERE b.id = $1
-            `, [dbId]);
-
-            if (buildingResult.rows.length === 0) {
-                return res.status(404).json({ message: 'Immeuble introuvable' });
-            }
-
-            const building = buildingResult.rows[0];
-            let imageUrl: string | null = null;
-            if (building.photos && building.photos.length > 0) {
-                const photos = Array.isArray(building.photos) ? building.photos : [building.photos];
-                if (photos[0]) imageUrl = photos[0];
-            }
-
-            return res.json({
-                id: `b-${building.id}`,
-                ref_lot: `B-${building.id}`,
-                type: building.type || 'Immeuble',
-                description: building.nom || building.description || 'Immeuble complet',
-                surface: 0,
-                loyer: 0,
-                // Ville/coordonnées vides si non renseignées (plus de repli sur Abidjan).
-                ville: building.ville || '',
-                quartier: building.quartier || '',
-                adresse: building.adresse || '',
-                immeuble: building.nom,
-                latitude: toCoordinate(building.latitude),
-                longitude: toCoordinate(building.longitude),
-                image: imageUrl,
-                statut: building.statut,
-                proprietaire: building.proprietaire_nom
-            });
         }
 
         // --- LOT EXISTANT ---
@@ -289,16 +236,15 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
                 b.ville,
                 b.quartier,
                 b.latitude,
-                b.longitude,
-                o.name as proprietaire_nom
+                b.longitude
             FROM lots l
             JOIN buildings b ON l.building_id = b.id
-            LEFT JOIN owners o ON b.owner_id = o.id
-            WHERE l.id = $1
-        `, [dbId]);
+            WHERE ${prefixe ? 'b.id = $1 AND l.est_immeuble_entier' : 'l.id = $1'} AND ${LOT_PROPOSE_AU_PUBLIC}
+            LIMIT 1
+        `, [parseInt(numero, 10)]);
 
         if (result.rows.length === 0) {
-            return res.status(404).json({ message: 'Lot introuvable' });
+            return res.status(404).json({ message: "Ce bien n'est plus disponible" });
         }
 
         const lot = result.rows[0];
@@ -334,8 +280,8 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
             image: imageUrl,
             photos,
             video: entier && lot.video_publique && lot.video_url ? lot.video_url : null,
-            statut: lot.statut,
-            proprietaire: lot.proprietaire_nom
+            // Le nom du propriétaire n'est plus renvoyé : donnée personnelle, route ouverte à tous.
+            statut: lot.statut
         });
     } catch (error) {
         console.error('Error fetching public lot:', error);
