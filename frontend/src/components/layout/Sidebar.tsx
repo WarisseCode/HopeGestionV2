@@ -19,11 +19,13 @@ interface SidebarProps {
   userProfile: any;
   onLogout: () => void;
   alertsCount?: number;
+  /** Demandes de réservation en attente */
+  reservationsCount?: number;
 }
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
 
-const Sidebar: React.FC<SidebarProps & { isMobile: boolean }> = ({ isOpen, toggleSidebar, userProfile, onLogout, alertsCount = 0, isMobile }) => {
+const Sidebar: React.FC<SidebarProps & { isMobile: boolean }> = ({ isOpen, toggleSidebar, userProfile, onLogout, alertsCount = 0, reservationsCount = 0, isMobile }) => {
   const location = useLocation();
   const { t } = useTranslation();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -33,7 +35,7 @@ const Sidebar: React.FC<SidebarProps & { isMobile: boolean }> = ({ isOpen, toggl
   // Lignes de 36 px à la souris, 44 px au doigt dans le tiroir mobile.
   const rail = !isOpen && !isMobile;
 
-  const menuGroups = buildDashboardMenu(userProfile, t, alertsCount);
+  const menuGroups = buildDashboardMenu(userProfile, t, alertsCount, reservationsCount);
   const accountItems = buildAccountMenu(userProfile, t);
 
   // Un seul élément actif : la meilleure correspondance avec l'URL, réglages du compte compris
@@ -133,7 +135,7 @@ const Sidebar: React.FC<SidebarProps & { isMobile: boolean }> = ({ isOpen, toggl
                       to={`/dashboard${item.path}`}
                       aria-current={active ? 'page' : undefined}
                       // Rail : icône seule, le nom vient de l'infobulle et de aria-label (T-054b)
-                      aria-label={rail ? item.label : undefined}
+                      aria-label={rail ? (hasBadge ? `${item.label} (${item.badge})` : item.label) : undefined}
                       onClick={afterNavigate}
                       className={`relative flex items-center gap-3 rounded-[10px] text-sm group ${isMobile ? 'h-11' : 'h-9'}
                         [transition:color_200ms,background-color_150ms,scale_150ms] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${FOCUS}

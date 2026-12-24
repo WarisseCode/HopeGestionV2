@@ -9,6 +9,7 @@ import Header from '../components/layout/Header';
 import BottomNav from '../components/layout/BottomNav';
 import AssistantFlottant from '../components/assistant/AssistantFlottant';
 import { useMobile } from '../hooks/useMobile';
+import { useReservationsATraiter } from '../hooks/useReservationsATraiter';
 import { useTranslation } from 'react-i18next';
 import { buildDashboardMenu, buildAccountMenu } from '../components/layout/dashboardMenu';
 import { resolveBreadcrumb } from '../components/layout/navMatching';
@@ -26,6 +27,8 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
   // Effet secondaire bienvenu : une modification du profil (refreshUser) se reflète aussi ici.
   const { user: userProfile } = useUser() as { user: any };
   const [alertsCount, setAlertsCount] = useState(0);
+  // Mêmes rôles que l'entrée « Réservations » du menu
+  const reservationsCount = useReservationsATraiter(['admin', 'gestionnaire'].includes(userProfile?.role));
   // Hauteur de la BottomNav mobile (fixe) : réservée sous la zone de contenu pour qu'elle
   // ne recouvre jamais le bas du contenu scrollable (boutons d'action des formulaires).
   const [bottomNavHeight, setBottomNavHeight] = useState(0);
@@ -87,6 +90,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
           userProfile={userProfile} 
           onLogout={onLogout}
           alertsCount={alertsCount}
+          reservationsCount={reservationsCount}
           isMobile={isMobile}
         />
       </div>
@@ -97,6 +101,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, onLogout })
           toggleSidebar={() => setIsSidebarOpen(true)} // Always open on header click
           userProfile={userProfile}
           alertsCount={alertsCount}
+          reservationsCount={reservationsCount}
           onHeightChange={setBottomNavHeight}
         />
       )}

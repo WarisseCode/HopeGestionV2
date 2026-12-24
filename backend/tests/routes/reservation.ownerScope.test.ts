@@ -188,3 +188,22 @@ describe('POST /api/reservations/:id/transform — filtre owner_id', () => {
         expect(q()).toHaveBeenCalledTimes(4);
     });
 });
+
+describe('GET /api/reservations/a-traiter — badge du menu (T-152)', () => {
+    beforeEach(() => { jest.clearAllMocks(); mockValidOwnerIds = [1, 2]; });
+
+    it('compte les demandes en attente des seuls propriétaires du compte', async () => {
+        mockAuthLookup();
+        q().mockResolvedValueOnce({ rows: [{ total: 3 }] });
+        const res = await request(app).get('/api/reservations/a-traiter').set('Authorization', `Bearer ${authToken()}`);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ total: 3 });
+        const [sql, params] = q().mock.calls[1];
+        expect(sql).toContain("l.statut = 'en_attente' AND l.owner_id = ANY($1::int[])");
+        expect(params).toEqual([[1, 2]]);
+    });
+
+    it('sans connexion : 401', async () => {
+        expect((await request(app).get('/api/reservations/a-traiter')).status).toBe(401);
+    });
+});

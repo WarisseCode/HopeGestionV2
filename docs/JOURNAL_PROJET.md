@@ -2629,3 +2629,15 @@ Mis à jour automatiquement après chaque tâche.
   - Contexte neutre (« -1 ») au départ, puis agence du bien lue en base, limitée à la transaction. Aucune valeur ne vient du visiteur et la RLS n'est pas affaiblie.
 - **Problèmes rencontrés** : la base de test n'a pas la RLS de production, d'où l'erreur non vue en T-150. Elle a été reproduite sur une base temporaire avec une policy équivalente sur `lots`, `buildings`, `tenants` et `leases`. Le texte exact des policies de `tenants` et `leases` en production reste à confirmer ; les ajouter au dépôt éviterait ce type d'écart.
 - **Remplace / modifie** : T-150
+
+### T-152 : Compteur de réservations à traiter dans le menu
+- **Date** : 2026-12-24
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : L'entrée « Réservations » du menu porte un compteur rouge, comme « Alertes », avec le nombre de demandes en attente. Sur téléphone, il apparaît aussi sur le bouton « Menu », car l'entrée est dans le tiroir.
+- **Fichiers touchés** : `backend/routes/reservationRoutes.ts`, `backend/tests/routes/reservation.ownerScope.test.ts`, `frontend/src/hooks/useReservationsATraiter.ts` (nouveau), `frontend/src/layout/DashboardLayout.tsx`, `frontend/src/components/layout/Sidebar.tsx`, `frontend/src/components/layout/dashboardMenu.tsx`, `frontend/src/components/layout/BottomNav.tsx`, `frontend/src/pages/ReservationsList.tsx`
+- **Décisions & justifications** :
+  - Le compteur suit les demandes à traiter, pas les demandes non lues : il ne disparaît qu'une fois la demande acceptée ou refusée.
+  - Route dédiée `GET /api/reservations/a-traiter`, avec le même filtre par propriétaire que la liste, au lieu de charger toutes les réservations.
+  - Relecture chaque minute (comme la cloche) et au retour sur l'onglet, jamais quand l'onglet est caché. La page Réservations met le compteur à jour aussitôt.
+- **Problèmes rencontrés** : la barre du bas pouvait afficher un « 0 » quand il n'y avait aucune alerte ; corrigé au passage.

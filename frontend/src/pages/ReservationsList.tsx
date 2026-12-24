@@ -8,6 +8,7 @@ import { motion } from 'framer-motion';
 import { RefreshCw, CheckCircle, Phone, MessageCircle, ChevronDown, ChevronUp, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiCall } from '../utils/apiUtils';
+import { annoncerReservationsATraiter } from '../hooks/useReservationsATraiter';
 import { API_URL } from '../config';
 import LoadErrorState from '../components/ui/LoadErrorState';
 import ConfirmModal from '../components/ui/ConfirmModal';
@@ -115,7 +116,9 @@ const ReservationsList: React.FC = () => {
         setLoadError(null);
         try {
             const data = await apiCall<Reservation[]>(`${API_URL}/reservations`);
-            setReservations(Array.isArray(data) ? data : []);
+            const liste = Array.isArray(data) ? data : [];
+            setReservations(liste);
+            annoncerReservationsATraiter(liste.filter(r => r.statut === 'en_attente').length);
         } catch (err) {
             console.error(err);
             const message = (err as Error)?.message || 'Erreur lors du chargement des réservations';

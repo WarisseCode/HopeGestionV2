@@ -9,11 +9,13 @@ interface BottomNavProps {
   toggleSidebar: () => void;
   userProfile: any;
   alertsCount?: number;
+  /** Demandes de réservation en attente : affichées sur « Menu », car l'entrée est dans le tiroir */
+  reservationsCount?: number;
   /** Hauteur réelle de la barre (px), pour que le layout réserve cet espace sous la zone de contenu. */
   onHeightChange?: (height: number) => void;
 }
 
-const BottomNav: React.FC<BottomNavProps> = ({ toggleSidebar, userProfile, alertsCount = 0, onHeightChange }) => {
+const BottomNav: React.FC<BottomNavProps> = ({ toggleSidebar, userProfile, alertsCount = 0, reservationsCount = 0, onHeightChange }) => {
   const location = useLocation();
   const { t } = useTranslation();
   const navRef = useRef<HTMLDivElement>(null);
@@ -95,7 +97,8 @@ const BottomNav: React.FC<BottomNavProps> = ({ toggleSidebar, userProfile, alert
             >
               <div className="relative">
                 {item.icon}
-                {item.badge && item.badge > 0 && (
+                {/* Comparaison seule : « 0 && … » afficherait un 0 */}
+                {(item.badge ?? 0) > 0 && (
                      <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] h-4 rounded-full bg-error text-white text-[10px] font-bold px-1">
                         {item.badge}
                     </span>
@@ -120,7 +123,14 @@ const BottomNav: React.FC<BottomNavProps> = ({ toggleSidebar, userProfile, alert
           onClick={toggleSidebar}
           className="flex flex-col items-center gap-1 p-2 text-base-content/50 hover:text-primary transition-colors"
         >
-          <Menu size={24} />
+          <div className="relative">
+            <Menu size={24} />
+            {reservationsCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] h-4 rounded-full bg-error text-white text-[10px] font-bold px-1">
+                {reservationsCount}
+              </span>
+            )}
+          </div>
           <span className="text-[10px] font-medium">{t('nav.menu')}</span>
         </button>
 
