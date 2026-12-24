@@ -112,7 +112,7 @@ const PublicNavbar: React.FC = () => {
                             ))}
                             <li>
                                 <Link to="/biens-disponibles" className="py-3 text-base font-semibold text-primary">
-                                    🏠 Biens disponibles
+                                    Biens disponibles
                                 </Link>
                             </li>
                         </ul>
