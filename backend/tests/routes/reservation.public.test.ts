@@ -129,3 +129,15 @@ it("10 demandes acceptées par heure et par connexion ; les erreurs de saisie ne
     expect((await envoyer({}, '10.9.9.9')).status).toBe(429);
     expect((await envoyer({}, '10.9.9.8')).status).toBe(201);
 });
+
+it("isolation RLS : contexte neutre, puis agence du bien pour la seule transaction (T-151)", async () => {
+    await envoyer();
+    const ordre = query.mock.calls.map(([sql]) => sql);
+    const rang = (motif: RegExp) => ordre.findIndex((sql) => motif.test(sql));
+    expect(ordre[0]).toContain("set_config('app.current_owner_id', '-1', false)");
+    expect(rang(/^BEGIN$/)).toBe(1);
+    const agence = rang(/set_config\('app\.current_owner_id', \$1::text, true\)/);
+    expect(query.mock.calls[agence][1]).toEqual(['3']);
+    expect(agence).toBeGreaterThan(rang(/FROM lots l/));
+    expect(agence).toBeLessThan(rang(/FROM tenants/));
+});
