@@ -2579,3 +2579,11 @@ Mis à jour automatiquement après chaque tâche.
   - Écran trop bas (téléphone couché) : conversation en plein écran.
 - **Problèmes rencontrés** : À la première ouverture, le clavier ne revenait pas sur le bouton après fermeture ; corrigé. Testé dans Chromium en 1366, 820, 390 et 320 px, à la souris et au doigt simulé ; pas sur un vrai téléphone.
 - **Remplace / modifie** : T-144 (emplacement du bouton et du volet)
+
+### T-148 : Icône de maison retirée du menu public sur téléphone
+- **Date** : 2026-12-24
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : L'emoji maison devant « Biens disponibles » restait dans le menu déroulant du site public sur téléphone et tablette, alors qu'il avait été retiré sur ordinateur. Il est retiré des deux.
+- **Fichiers touchés** : `frontend/src/components/public/PublicNavbar.tsx`
+- **Décisions & justifications** : Le menu est écrit deux fois dans ce fichier (barre d'ordinateur, menu déroulant mobile) ; la première correction n'avait touché que la barre. Correction limitée au texte, sans fusionner les deux menus, pour ne rien changer d'autre.
