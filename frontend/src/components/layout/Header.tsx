@@ -2,7 +2,7 @@
 // frontend/src/components/layout/Header.tsx
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Search, Home, ChevronRight, Settings, Crown, Sun, Moon } from 'lucide-react';
+import { Search, Home, ChevronRight, Settings, Crown, Sun, Moon, Globe } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import NotificationBell from '../NotificationBell';
 import SubscriptionBadge from '../SubscriptionBadge';
@@ -163,6 +163,7 @@ const Header: React.FC<HeaderProps> = ({ breadcrumb, userProfile, onLogout }) =>
                         </Link>
                     </li>
                     <li><Link to="/dashboard/abonnement" className="py-2"><Crown size={16} /> {t('header.mySubscription')}</Link></li>
+                    <li><Link to="/" className="py-2"><Globe size={16} /> {t('header.viewSite')}</Link></li>
                     <div className="divider my-1"></div>
                     <li>
                         <button onClick={onLogout} className="text-error hover:bg-error/10 py-2 font-medium">

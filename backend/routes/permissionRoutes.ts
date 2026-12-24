@@ -27,6 +27,9 @@ const verifyToken = (req: any, res: any, next: any) => {
     if (!token) return res.status(401).json({ message: 'Accès refusé.' });
 
     jwt.verify(token, JWT_SECRET, (err: any, user: any) => {
+        // Expiré → 401, comme authMiddleware : c'est le seul code qui déclenche le renouvellement
+        // automatique (web et mobile). Avec 403, revenir après 15 min déconnectait l'utilisateur.
+        if (err?.name === 'TokenExpiredError') return res.status(401).json({ message: 'Token expiré.' });
         if (err) return res.status(403).json({ message: 'Token invalide.' });
         req.user = user;
         next();

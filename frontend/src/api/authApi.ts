@@ -95,7 +95,15 @@ export const getToken = () => localStorage.getItem('userToken');
 export const getRole  = () => localStorage.getItem('userRole');
 
 // Renouvelle l'access token via le cookie httpOnly refreshToken (géré par le navigateur)
-export async function refreshAccessToken(): Promise<string | null> {
+// Un seul renouvellement à la fois : le cookie change à chaque usage, donc deux demandes
+// simultanées feraient échouer la seconde, qui effacerait une session pourtant valable.
+let renouvellement: Promise<string | null> | null = null;
+export function refreshAccessToken(): Promise<string | null> {
+    renouvellement ??= demanderNouveauJeton().finally(() => { renouvellement = null; });
+    return renouvellement;
+}
+
+async function demanderNouveauJeton(): Promise<string | null> {
     try {
         const res = await fetch(`${BASE_URL}/auth/refresh`, {
             method: 'POST',
@@ -107,6 +115,7 @@ export async function refreshAccessToken(): Promise<string | null> {
             queryClient.clear(); // session expirée : on oublie aussi les données en mémoire
             localStorage.removeItem('userToken');
             localStorage.removeItem('userRole');
+            window.dispatchEvent(new Event('auth-change')); // le menu public repasse en mode visiteur
             return null;
         }
 
@@ -115,6 +124,33 @@ export async function refreshAccessToken(): Promise<string | null> {
         return data.token;
     } catch {
         return null;
+    }
+}
+
+/**
+ * La session enregistrée est-elle encore acceptée par le serveur ? (la renouvelle si besoin)
+ * POURQUOI vérifier avant de quitter /login : le tableau de bord renvoie vers /login quand le profil
+ * est refusé. Se fier à la seule présence du jeton ferait tourner les deux pages en boucle.
+ * N'utilise pas apiCall, qui changerait de page en cas d'échec.
+ */
+export async function sessionValide(): Promise<boolean> {
+    const token = getToken();
+    if (!token) return false;
+    const profil = (t: string) => fetch(`${BASE_URL}/auth/profile`, { headers: { Authorization: `Bearer ${t}` } });
+    try {
+        const res = await profil(token);
+        if (res.status === 403) {
+            // Jeton définitivement refusé (non valide) : on l'oublie, sinon le site public
+            // continuerait d'afficher « Mon espace ».
+            localStorage.removeItem('userToken');
+            localStorage.removeItem('userRole');
+            return false;
+        }
+        if (res.status !== 401) return res.ok;
+        const nouveau = await refreshAccessToken();
+        return !!nouveau && (await profil(nouveau)).ok;
+    } catch {
+        return false; // serveur injoignable : on laisse le formulaire de connexion
     }
 }
 

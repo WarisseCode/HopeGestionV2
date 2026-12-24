@@ -2587,3 +2587,17 @@ Mis à jour automatiquement après chaque tâche.
 - **Description** : L'emoji maison devant « Biens disponibles » restait dans le menu déroulant du site public sur téléphone et tablette, alors qu'il avait été retiré sur ordinateur. Il est retiré des deux.
 - **Fichiers touchés** : `frontend/src/components/public/PublicNavbar.tsx`
 - **Décisions & justifications** : Le menu est écrit deux fois dans ce fichier (barre d'ordinateur, menu déroulant mobile) ; la première correction n'avait touché que la barre. Correction limitée au texte, sans fusionner les deux menus, pour ne rien changer d'autre.
+
+### T-149 : Aller-retour entre le site public et le tableau de bord, session conservée
+- **Date** : 2026-12-24
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Un utilisateur connecté voit « Mon espace » sur le site public à la place de « Connexion » et « Commencer », et la page de connexion le fait entrer directement. Depuis les trois espaces (gestionnaire, propriétaire, locataire), « Voir le site » ramène à l'accueil et le logo au tableau de bord. Correction liée : revenir après 15 minutes ne renvoie plus à l'accueil.
+- **Fichiers touchés** : `frontend/src/hooks/useConnecte.ts` (nouveau), `frontend/src/App.tsx`, `frontend/src/api/authApi.ts`, `frontend/src/utils/apiUtils.ts`, `frontend/src/components/public/PublicNavbar.tsx`, `frontend/src/components/layout/Header.tsx`, `frontend/src/components/layout/Sidebar.tsx`, `frontend/src/layout/LocataireLayout.tsx`, `frontend/src/layout/ProprietaireLayout.tsx`, `frontend/src/layout/UserSpecificLayout.tsx`, `frontend/src/pages/UserDashboardRedirect.tsx`, `frontend/src/i18n/locales/fr.json`, `frontend/src/i18n/locales/en.json`, `backend/routes/authRoutes.ts`, `backend/routes/permissionRoutes.ts`, `backend/tests/routes/auth.expiredToken.test.ts` (nouveau)
+- **Décisions & justifications** :
+  - Pas d'ouverture automatique du tableau de bord depuis l'accueil : un gestionnaire connecté doit pouvoir consulter le site public.
+  - Le site public regarde seulement si une session est enregistrée sur l'appareil (aucun appel de plus). `/login` vérifie la session auprès du serveur avant de rediriger, pour éviter une boucle avec le tableau de bord.
+  - Session expirée ou profil illisible : page de connexion au lieu de l'accueil.
+  - Un seul renouvellement de session à la fois : le jeton de renouvellement change à chaque usage, deux demandes simultanées pouvaient effacer une session valable.
+  - Inscription Google inachevée : « Mon espace » mène à la page qui la termine.
+- **Problèmes rencontrés** : `GET /auth/profile` et `/permissions/*` répondaient 403 pour un jeton expiré, alors que seul le 401 déclenche le renouvellement (règle déjà suivie par `authMiddleware`). Corrigé en 401 ; un jeton falsifié reste en 403. Reste à décider : la connexion Google sur le web dure 24 h, sans renouvellement, contre 7 jours avec un mot de passe.

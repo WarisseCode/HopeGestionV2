@@ -4,6 +4,7 @@ import { getToken, refreshAccessToken } from '../api/authApi';
 
 // Verrou pour éviter plusieurs appels /refresh simultanés
 let isRefreshing = false;
+let redirectionLancee = false;
 let refreshQueue: Array<(token: string | null) => void> = [];
 
 function processQueue(newToken: string | null) {
@@ -19,6 +20,10 @@ export async function apiCall<T>(
     url: string,
     options: RequestInit = {}
 ): Promise<T> {
+    // Page d'où part l'appel : plusieurs appels peuvent échouer ensemble, et le second arriverait
+    // quand l'adresse est déjà passée à /login.
+    const pageDepart = window.location.pathname;
+
     const makeRequest = async (token: string | null): Promise<Response> => {
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
@@ -54,8 +59,14 @@ export async function apiCall<T>(
                     processQueue(newToken);
 
                     if (!newToken) {
-                        // Refresh échoué → redirection vers login
-                        window.location.href = '/';
+                        // Session expirée : depuis un espace connecté, on va à la page de connexion
+                        // (l'accueil n'expliquait pas pourquoi on y revenait) ; ailleurs, à l'accueil.
+                        const cible = /^\/(dashboard|admin)(\/|$)/.test(pageDepart) ? '/login' : '/';
+                        // Une seule fois : plusieurs appels refusés ensemble rechargeaient la page en série
+                        if (!redirectionLancee && window.location.pathname !== cible) {
+                            redirectionLancee = true; // remis à zéro par le chargement de la page
+                            window.location.href = cible;
+                        }
                         throw new Error('Session expirée. Veuillez vous reconnecter.');
                     }
 

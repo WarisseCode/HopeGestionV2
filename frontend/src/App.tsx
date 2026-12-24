@@ -1,12 +1,12 @@
 // frontend/src/App.tsx
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { isAdminHost, showAdminArea } from './utils/adminHost';
 import { Toaster } from 'react-hot-toast';
 import { MotionConfig } from 'framer-motion';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import RouteProtection from './components/RouteProtection';
-import { getToken, logoutUser } from './api/authApi';
+import { getToken, logoutUser, sessionValide } from './api/authApi';
 import { UserProvider } from './contexts/UserContext';
 import AdminLayout from './layout/AdminLayout';
 import UserSpecificLayout from './layout/UserSpecificLayout';
@@ -116,6 +116,19 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 
 const LoginFormWithNavigation: React.FC = () => {
   const navigate = useNavigate();
+  // Déjà connecté : on entre directement, sans redemander le mot de passe.
+  const [verification, setVerification] = useState(() => !!getToken());
+  useEffect(() => {
+    if (!getToken()) return;
+    let annule = false;
+    sessionValide().then((ok) => {
+      if (annule) return;
+      if (ok) navigate('/dashboard', { replace: true });
+      else setVerification(false);
+    });
+    return () => { annule = true; };
+  }, [navigate]);
+  if (verification) return <PageLoader />;
   return (
     <LoginForm
       onLoginSuccess={() => navigate('/dashboard')}

@@ -35,6 +35,9 @@ const UserDashboardRedirect: React.FC = () => {
   // user_type 'admin' resté sur un compte dont le rôle a été retiré : pas d'accès au panel
   // (et surtout pas de boucle /dashboard → /admin → /dashboard).
   if (user.userType === 'admin') return <Navigate to="/dashboard/gestionnaire" replace />;
+  // Inscription Google commencée mais type de compte pas encore choisi : on la termine.
+  // Sans cela, « Mon espace » ramènerait à l'accueil sans explication.
+  if (user.userType === 'pending') return <Navigate to="/complete-profile" replace />;
   if (isGuest) return <Navigate to="/dashboard/gestionnaire" replace />;
   if (user.userType === 'locataire') return <Navigate to="/dashboard/locataire" replace />;
   if (user.userType === 'proprietaire') return <Navigate to="/dashboard/proprietaire" replace />;
