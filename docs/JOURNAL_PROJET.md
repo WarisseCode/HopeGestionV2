@@ -2604,7 +2604,7 @@ Mis à jour automatiquement après chaque tâche.
 
 ### T-150 : Réservation en ligne fiabilisée (suite de l'analyse de « Biens disponibles »)
 - **Date** : 2026-12-24
-- **Statut** : Terminée
+- **Statut** : Modifiée (voir T-151)
 - **Type** : Correction
 - **Description** : L'analyse de `/biens-disponibles` a montré que la réservation en ligne acceptait des demandes invalides et pouvait rattacher une demande au client d'une autre agence. La demande est maintenant contrôlée, limitée à l'agence du bien, et les gestionnaires reçoivent une notification avec un lien. La page de réservation signale un bien indisponible au lieu d'afficher un faux bien.
 - **Fichiers touchés** : `backend/utils/reservationPublique.ts` (nouveau), `backend/routes/reservationRoutes.ts`, `backend/routes/publicRoutes.ts`, `backend/tests/utils/reservationPublique.test.ts` (nouveau), `backend/tests/routes/reservation.public.test.ts` (nouveau), `backend/tests/routes/lotDetails.test.ts`, `frontend/src/pages/public/PublicReservation.tsx`, `frontend/src/components/NotificationBell.tsx`
@@ -2617,3 +2617,15 @@ Mis à jour automatiquement après chaque tâche.
   - Référence tirée de l'identifiant de la ligne : l'ancien compteur redonnait un numéro déjà pris après la création d'un bail.
   - Le nom du propriétaire n'est plus renvoyé par la fiche publique.
 - **Problèmes rencontrés** : un test vérifiait l'ancien lien d'immeuble loué par lots ; il vérifie désormais le refus. Reste à décider : les conditions de réservation annoncent un acompte immédiat de 5 % du montant total du bien, alors que la page parle de 5 % du loyer mensuel à régler avec le gestionnaire ; le délai de 48 h affiché n'est appliqué nulle part. Restent aussi les étapes 2 (boutons, partage, recherche) et 3 (améliorations) de l'analyse.
+
+### T-151 : Réservation en ligne refusée en production (RLS)
+- **Date** : 2026-12-24
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Après la mise en ligne de T-150, une demande de réservation échouait en production (« Votre demande n'a pas pu être enregistrée »). La demande s'enregistre maintenant dans le contexte RLS de l'agence du bien, pour la durée de la transaction.
+- **Fichiers touchés** : `backend/routes/reservationRoutes.ts`, `backend/tests/routes/reservation.public.test.ts`
+- **Décisions & justifications** :
+  - Cause : la policy `tenant_isolation_policy` (posée à la main en production, voir T-003) refuse l'ajout d'un client sans `app.current_owner_id`. Le visiteur n'a pas de compte, donc pas de contexte. L'ancien code ne posait pas non plus de contexte : il dépendait de celui laissé sur la connexion par le dernier compte servi (à confirmer).
+  - Contexte neutre (« -1 ») au départ, puis agence du bien lue en base, limitée à la transaction. Aucune valeur ne vient du visiteur et la RLS n'est pas affaiblie.
+- **Problèmes rencontrés** : la base de test n'a pas la RLS de production, d'où l'erreur non vue en T-150. Elle a été reproduite sur une base temporaire avec une policy équivalente sur `lots`, `buildings`, `tenants` et `leases`. Le texte exact des policies de `tenants` et `leases` en production reste à confirmer ; les ajouter au dépôt éviterait ce type d'écart.
+- **Remplace / modifie** : T-150

@@ -99,6 +99,9 @@ router.post('/public', publicReservationLimiter, validate(publicReservationRules
     let client: PoolClient | undefined;
     try {
         client = await pool.connect();
+        // Contexte RLS neutre (« -1 » : visiteur, comme publicRoutes). La connexion vient du pool et
+        // garde le contexte du dernier compte servi : sans ceci, le visiteur en hériterait.
+        await client.query("SELECT set_config('app.current_owner_id', '-1', false), set_config('app.current_user_id', '-1', false)");
         await client.query('BEGIN');
 
         // 1. Le bien doit être proposé au public (même règle que la page publique)
@@ -114,6 +117,16 @@ router.post('/public', publicReservationLimiter, validate(publicReservationRules
             await client.query('ROLLBACK');
             return res.status(409).json({ message: "Ce bien n'est plus disponible. Consultez les autres biens proposés." });
         }
+
+        // En production, la RLS n'accepte une ligne de tenants/leases que si son propriétaire est
+        // celui du contexte. Le visiteur n'a pas de compte : on se place dans l'agence du bien (lue
+        // en base), pour cette transaction seulement (« true » : retour au contexte neutre ensuite).
+        await client.query(
+            `SELECT set_config('app.current_owner_id', $1::text, true),
+                    set_config('app.current_user_id', COALESCE((
+                        SELECT MIN(user_id)::text FROM owner_user WHERE owner_id = $1::int AND is_active = TRUE), '-1'), true)`,
+            [String(lot.owner_id ?? -1)]
+        );
 
         // Un double clic envoie deux demandes en même temps : ce verrou (libéré au COMMIT) les
         // fait passer l'une après l'autre, pour que la seconde voie la première. Verrou consultatif
@@ -174,7 +187,7 @@ router.post('/public', publicReservationLimiter, validate(publicReservationRules
         const loyer = Number(lot.loyer_mensuel) || 0;
         // Texte relu par ReservationsList (parseRequest) : garder cette forme.
         const description = `${lot.est_immeuble_entier ? `Immeuble: ${lot.immeuble_nom}. ` : ''}Réservation Web - Projet: ${type_projet || 'location'}. Message: ${message}${nomDifferent}`;
-        const { rows: [suite] } = await client.query("SELECT nextval(pg_get_serial_sequence('leases', 'id'))::int AS id");
+        const { rows: [suite] } = await client.query("SELECT nextval(COALESCE(pg_get_serial_sequence('leases', 'id'), 'leases_id_seq'))::int AS id");
         const reference = `RES-WEB-${aujourdhuiBenin().slice(0, 4)}-${String(suite.id).padStart(4, '0')}`;
         await client.query(
             `INSERT INTO leases (
