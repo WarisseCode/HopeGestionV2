@@ -8,7 +8,7 @@ import { motion } from 'framer-motion';
 import {
     LayoutDashboard, Building2, Users, Wallet, FileText,
     FolderOpen, BarChart3, Bell, Settings, LogOut,
-    Eye, ChevronRight, Menu, X, UserCog, Receipt
+    Eye, ChevronRight, Menu, X, UserCog, Receipt, Globe
 } from 'lucide-react';
 import { useUser } from '../contexts/UserContext';
 import { getAlerts } from '../api/alertApi';
@@ -81,7 +81,9 @@ const ProprietaireLayout: React.FC<ProprietaireLayoutProps> = ({ children, onLog
         `}>
             {/* Logo & Close */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-base-200">
-                <img src={BRANDING.logos.icon} alt={BRANDING.name} className="h-14 w-14 object-contain" />
+                <Link to="/dashboard" aria-label={t('nav.tableauDeBord')} onClick={() => isMobile && setSidebarOpen(false)}>
+                    <img src={BRANDING.logos.icon} alt={BRANDING.name} className="h-14 w-14 object-contain" />
+                </Link>
                 {isMobile && (
                     <button onClick={() => setSidebarOpen(false)} className="btn btn-ghost btn-xs btn-circle">
                         <X size={16} />
@@ -153,6 +155,15 @@ const ProprietaireLayout: React.FC<ProprietaireLayoutProps> = ({ children, onLog
                         </Link>
                     );
                 })}
+
+                {/* Hors de BOTTOM_ITEMS : ce lien sort du tableau de bord (pas d'état actif ni de fil d'Ariane) */}
+                <Link
+                    to="/"
+                    className="flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-150 group text-base-content/60 hover:bg-base-200 hover:text-base-content"
+                >
+                    <Globe size={17} className="text-base-content/50 group-hover:text-base-content" />
+                    <span>{t('header.viewSite')}</span>
+                </Link>
 
                 {/* User card */}
                 <div className="mt-2 pt-2 border-t border-base-200">

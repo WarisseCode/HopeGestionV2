@@ -90,7 +90,11 @@ const Sidebar: React.FC<SidebarProps & { isMobile: boolean }> = ({ isOpen, toggl
         {/* En-tête compact : logo + bouton pour réduire (fermer sur mobile) */}
         <div className={`h-16 shrink-0 flex items-center gap-2 border-b border-base-300/70 ${rail ? 'justify-center' : 'justify-between pl-4 pr-3'}`}>
           {/* Thème sombre : logo passé en blanc (même procédé que le pied de page public), sinon le « H » bleu foncé disparaît */}
-          {!rail && <img src={BRANDING.logos.main} alt={BRANDING.name} className="h-9 w-auto object-contain dark:brightness-0 dark:invert" />}
+          {!rail && (
+            <Link to="/dashboard" onClick={afterNavigate} aria-label={t('nav.bureau')} className={`rounded-lg ${FOCUS}`}>
+              <img src={BRANDING.logos.main} alt={BRANDING.name} className="h-9 w-auto object-contain dark:brightness-0 dark:invert" />
+            </Link>
+          )}
           <button
             type="button"
             onClick={toggleSidebar}

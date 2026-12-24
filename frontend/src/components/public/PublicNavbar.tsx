@@ -3,11 +3,13 @@ import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Menu, X } from 'lucide-react';
 import { BRANDING } from '../../config';
+import { useConnecte } from '../../hooks/useConnecte';
 
 const PublicNavbar: React.FC = () => {
     const [scrolled, setScrolled] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const location = useLocation();
+    const connecte = useConnecte();
 
     const closeMobileMenu = () => setIsMobileMenuOpen(false);
 
@@ -64,12 +66,21 @@ const PublicNavbar: React.FC = () => {
                 </div>
 
                 <div className="navbar-end gap-2">
-                    <Link to="/login" className="btn btn-ghost btn-sm md:btn-md hidden sm:flex">
-                        Connexion
-                    </Link>
-                    <Link to="/signup" className="btn btn-primary btn-sm md:btn-md rounded-full px-4 md:px-6 hidden sm:flex">
-                        Commencer
-                    </Link>
+                    {/* /dashboard dirige chacun vers son espace (gestionnaire, propriétaire, locataire) */}
+                    {connecte ? (
+                        <Link to="/dashboard" className="btn btn-primary btn-sm md:btn-md rounded-full px-4 md:px-6 hidden sm:flex">
+                            Mon espace
+                        </Link>
+                    ) : (
+                        <>
+                            <Link to="/login" className="btn btn-ghost btn-sm md:btn-md hidden sm:flex">
+                                Connexion
+                            </Link>
+                            <Link to="/signup" className="btn btn-primary btn-sm md:btn-md rounded-full px-4 md:px-6 hidden sm:flex">
+                                Commencer
+                            </Link>
+                        </>
+                    )}
                     {/* Hamburger — visible en dessous de lg */}
                     <button
                         type="button"
@@ -121,12 +132,20 @@ const PublicNavbar: React.FC = () => {
                         <div className="px-4 pb-4 sm:hidden">
                             <div className="divider my-0" />
                             <div className="flex gap-3">
-                                <Link to="/login" onClick={closeMobileMenu} className="btn btn-ghost min-h-11 flex-1">
-                                    Connexion
-                                </Link>
-                                <Link to="/signup" onClick={closeMobileMenu} className="btn btn-primary min-h-11 rounded-full flex-1">
-                                    Commencer
-                                </Link>
+                                {connecte ? (
+                                    <Link to="/dashboard" onClick={closeMobileMenu} className="btn btn-primary min-h-11 rounded-full flex-1">
+                                        Mon espace
+                                    </Link>
+                                ) : (
+                                    <>
+                                        <Link to="/login" onClick={closeMobileMenu} className="btn btn-ghost min-h-11 flex-1">
+                                            Connexion
+                                        </Link>
+                                        <Link to="/signup" onClick={closeMobileMenu} className="btn btn-primary min-h-11 rounded-full flex-1">
+                                            Commencer
+                                        </Link>
+                                    </>
+                                )}
                             </div>
                         </div>
                     </motion.div>

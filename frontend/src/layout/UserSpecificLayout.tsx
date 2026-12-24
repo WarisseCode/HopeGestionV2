@@ -32,7 +32,10 @@ const UserSpecificLayout: React.FC<UserSpecificLayoutProps> = ({ children, onLog
   }
 
   if (!user) {
-    return <Navigate to="/" replace />;
+    // Session refusée ou serveur injoignable. Pas l'accueil : tant qu'un jeton est enregistré, il
+    // propose « Mon espace », qui ramènerait ici sans fin. /login revérifie la session, puis
+    // affiche le formulaire si elle n'est plus valable (sessionValide).
+    return <Navigate to="/login" replace />;
   }
 
   return (
