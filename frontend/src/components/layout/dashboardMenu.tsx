@@ -34,6 +34,7 @@ export const buildDashboardMenu = (
   userProfile: MenuProfile | null | undefined,
   t: (key: string) => string,
   alertsCount = 0,
+  reservationsCount = 0,
 ): MenuGroup[] => {
     const role = userProfile?.role || 'user';
     const type = userProfile?.userType; // 'locataire', 'proprietaire', etc.
@@ -75,7 +76,7 @@ export const buildDashboardMenu = (
         gestionItems.push({ icon: <ClipboardList size={18} />, label: t('nav.contrats'), path: '/contrats' });
     }
     if (isStaff) {
-        gestionItems.push({ icon: <CalendarCheck size={18} />, label: t('nav.reservations'), path: '/reservations' });
+        gestionItems.push({ icon: <CalendarCheck size={18} />, label: t('nav.reservations'), path: '/reservations', badge: reservationsCount });
     }
 
     // Suivi des logements

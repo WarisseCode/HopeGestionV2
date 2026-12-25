@@ -220,6 +220,26 @@ router.post('/public', publicReservationLimiter, validate(publicReservationRules
 router.use(protect);
 
 // GET /api/reservations - List all reservations (filtered by owner via RLS)
+// GET /api/reservations/a-traiter - Nombre de demandes en attente (badge du menu).
+// Route légère, appelée souvent : même périmètre et mêmes jointures que la liste ci-dessous,
+// pour que le badge et l'onglet « à traiter » affichent toujours le même nombre.
+router.get('/a-traiter', tenantGuard, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const params: any[] = [];
+        const ownerClause = scopeByOwner(req, params, 'l.owner_id');
+        const result = await (req as any).dbClient.query(
+            `SELECT COUNT(*)::int AS total
+               FROM leases l JOIN tenants t ON l.tenant_id = t.id
+              WHERE l.type_contrat = 'reservation' AND l.statut = 'en_attente'${ownerClause}`,
+            params
+        );
+        res.json({ total: result.rows[0].total });
+    } catch (error) {
+        console.error('Error counting reservations:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
 router.get('/', tenantGuard, async (req: AuthenticatedRequest, res: Response) => {
     try {
         const dbClient = (req as any).dbClient;
