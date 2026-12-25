@@ -4,10 +4,10 @@ import { Link } from 'react-router-dom';
 import { CalendarCheck, Loader2, MessageCircle, Phone, X } from 'lucide-react';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
+import { lienPartage } from '../../utils/biensPublics';
 
 interface ContactAgenceProps {
   bien: { id: string | number; titre: string };
-  lien: string;
   onClose: () => void;
 }
 
@@ -15,7 +15,7 @@ interface ContactAgenceProps {
 const lisible = (tel: string) =>
   tel.startsWith('+229') ? `+229 ${tel.slice(4).replace(/(\d{2})(?=\d)/g, '$1 ')}` : tel;
 
-const ContactAgence: React.FC<ContactAgenceProps> = ({ bien, lien, onClose }) => {
+const ContactAgence: React.FC<ContactAgenceProps> = ({ bien, onClose }) => {
   // undefined : chargement ; null : l'agence n'a pas de numéro utilisable
   const [telephone, setTelephone] = useState<string | null | undefined>(undefined);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -32,7 +32,7 @@ const ContactAgence: React.FC<ContactAgenceProps> = ({ bien, lien, onClose }) =>
     return () => { annule = true; };
   }, [bien.id]);
 
-  const texte = `Bonjour, je suis intéressé(e) par ce bien sur HopeGestion : ${bien.titre}. ${lien}`;
+  const texte = `Bonjour, je suis intéressé(e) par ce bien sur HopeGestion : ${bien.titre}. ${lienPartage(bien.id)}`;
 
   return (
     <div className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-4" onClick={onClose}>

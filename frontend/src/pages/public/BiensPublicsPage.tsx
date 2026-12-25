@@ -1,80 +1,28 @@
 // frontend/src/pages/public/BiensPublicsPage.tsx
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  MapPin, 
-  Home, 
-  Maximize2, 
-  Filter, 
-  Search, 
-  X, 
-  Phone,
-  Grid3X3,
-  List,
-  Heart,
-  Share2,
-  Navigation,
-  Locate,
-  Loader2,
-  CalendarCheck,
-  BedDouble, Bath,
-  PlayCircle,
-  RefreshCw,
+import {
+  ArrowRight, Bath, BedDouble, CalendarCheck, CalendarDays, Filter, Grid3X3, Heart, Home, List, Loader2, Locate,
+  Map as MapIcon, MapPin, Maximize2, Navigation, Phone, RefreshCw, Search, Share2, X,
 } from 'lucide-react';
 import { useSearchParams, Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import PublicLayout from '../../layout/PublicLayout';
 import Button from '../../components/ui/Button';
 import NoPhotoPlaceholder from '../../components/ui/NoPhotoPlaceholder';
+import ContactAgence from '../../components/public/ContactAgence';
+import { DetailsBien, PhotosBien } from '../../components/public/FicheBien';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
-import toast from 'react-hot-toast';
-import ContactAgence from '../../components/public/ContactAgence';
 import { correspondRecherche } from '../../utils/rechercheBiens';
+import {
+  cheminBien, disponibleAPartirDu, formatLocation, formatPrice, formatSurface, hasCoords, lireBien,
+  partagerBien, photosDAbord, useFavoris, type PublicProperty,
+} from '../../utils/biensPublics';
 
-// Property interface matching API response
-interface PublicProperty {
-  id: string | number;
-  originalId?: number;
-  isBuilding?: boolean;
-  // Immeuble loué en entier : id du bâtiment (l'`id` est celui de son lot technique)
-  buildingId?: number;
-  // URL de la vidéo choisie par le gestionnaire (immeuble entier uniquement)
-  video?: string | null;
-  ref_lot: string;
-  type: string;
-  titre: string;
-  description: string;
-  surface: number;
-  loyer: number;
-  pieces: number;
-  // null = non renseigné par le gestionnaire (avant : toujours 0, affiché « 0 Chambres »).
-  chambres: number | null;
-  sallesBain: number | null;
-  ville: string;
-  quartier: string;
-  adresse?: string;
-  immeuble?: string;
-  // null = coordonnées inconnues (avant : coordonnées d'Abidjan par défaut).
-  latitude: number | null;
-  longitude: number | null;
-  image: string | null; // null = aucune photo (API publique)
-  photos: string[];
-  amenities: string[];
-  disponible: boolean;
-}
-
-// « Quartier, Ville » sans virgule orpheline quand l'un des deux manque.
-const formatLocation = (p: Pick<PublicProperty, 'quartier' | 'ville'>): string =>
-  [p.quartier, p.ville].filter(Boolean).join(', ') || 'Localisation non précisée';
-
-const hasCoords = (p: Pick<PublicProperty, 'latitude' | 'longitude'>): p is { latitude: number; longitude: number } =>
-  typeof p.latitude === 'number' && typeof p.longitude === 'number';
-
-const formatSurface = (surface: number) => surface.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
-
-// Même adresse que celle ouverte par le carrousel de l'accueil : la fiche s'affiche directement.
-const lienBien = (id: string | number) => `${window.location.origin}/biens-disponibles?property=${id}`;
+// Chargée seulement quand le visiteur ouvre la carte : la bibliothèque est lourde
+const CarteBiens = lazy(() => import('../../components/public/CarteBiens'));
 
 const BiensPublicsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -84,63 +32,24 @@ const BiensPublicsPage: React.FC = () => {
   // 1 000 000 FCFA et cachait les biens plus chers, dont les immeubles loués en entier.
   const [priceRange, setPriceRange] = useState<[number, number]>([0, 0]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'list' | 'map'>('grid');
   const [showFilters, setShowFilters] = useState(false);
   const [selectedProperty, setSelectedProperty] = useState<PublicProperty | null>(null);
-  const [sortBy, setSortBy] = useState<'price-asc' | 'price-desc' | 'recent' | 'distance'>('recent');
+  const [sortBy, setSortBy] = useState<'photos' | 'price-asc' | 'price-desc' | 'recent' | 'distance'>('photos');
   const [highlightedPropertyId, setHighlightedPropertyId] = useState<string | number | null>(null);
   const [maxDistance, setMaxDistance] = useState<number>(0); // 0 = no distance filter
   
   const propertyRefs = useRef<Map<string | number, HTMLDivElement>>(new Map());
   
-  // Favorites (localStorage)
-  const [favorites, setFavorites] = useState<(string | number)[]>(() => {
-    try { return JSON.parse(localStorage.getItem('hopegestion_favorites') || '[]'); }
-    catch { return []; }
-  });
-
-  const toggleFavorite = (id: string | number, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setFavorites(prev => {
-      const next = prev.includes(id) ? prev.filter(f => f !== id) : [...prev, id];
-      localStorage.setItem('hopegestion_favorites', JSON.stringify(next));
-      return next;
-    });
-  };
-
-  const shareProperty = (property: PublicProperty, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const url = lienBien(property.id);
-    if (navigator.share) {
-      // Refus = le visiteur a fermé le menu de partage : rien à signaler
-      navigator.share({ title: property.titre, text: property.description, url }).catch(() => undefined);
-    } else if (navigator.clipboard) {
-      navigator.clipboard.writeText(url)
-        .then(() => toast.success('Lien copié'))
-        .catch(() => window.prompt('Copiez ce lien :', url));
-    } else {
-      window.prompt('Copiez ce lien :', url);
-    }
-  };
+  const { favorites, toggleFavorite } = useFavoris();
 
   // Favoris seuls : sans ce filtre, un bien mis en favori n'était retrouvable nulle part
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [contactProperty, setContactProperty] = useState<PublicProperty | null>(null);
 
-  // Photo carousel state for modal
-  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
-  
   // Geolocation hook
-  const { 
-    latitude, 
-    longitude, 
-    loading: geoLoading, 
-    error: geoError, 
-    permissionGranted,
-    requestLocation,
-    calculateDistance,
-    getDirectionsUrl
-  } = useGeolocation();
+  const geo = useGeolocation();
+  const { latitude, longitude, loading: geoLoading, error: geoError, permissionGranted, requestLocation, calculateDistance } = geo;
 
   // Distance (km) au bien, ou null s'il n'a pas de coordonnées ou si la position est inconnue.
   const distanceTo = useCallback(
@@ -160,8 +69,7 @@ const BiensPublicsPage: React.FC = () => {
     const fetchProperties = async () => {
       try {
         const data = await apiCall<PublicProperty[]>(`${API_URL}/public/lots`);
-        // Le serveur renvoie les montants et surfaces en texte (« 155000.00 »)
-        setProperties(data.map(p => ({ ...p, loyer: Number(p.loyer) || 0, surface: Number(p.surface) || 0 })));
+        setProperties(data.map(lireBien));
       } catch (err) {
         console.error('Error fetching properties:', err);
         setLoadError(true);
@@ -217,7 +125,6 @@ const BiensPublicsPage: React.FC = () => {
             
             // Open the property modal after a short delay
             setTimeout(() => {
-              setActivePhotoIndex(0);
               setSelectedProperty(property);
             }, 500);
           }
@@ -257,7 +164,9 @@ const BiensPublicsPage: React.FC = () => {
     });
 
     // Sort
-    if (sortBy === 'price-asc') {
+    if (sortBy === 'photos') {
+      return photosDAbord(filtered);
+    } else if (sortBy === 'price-asc') {
       return [...filtered].sort((a, b) => a.loyer - b.loyer);
     } else if (sortBy === 'price-desc') {
       return [...filtered].sort((a, b) => b.loyer - a.loyer);
@@ -272,12 +181,10 @@ const BiensPublicsPage: React.FC = () => {
     return filtered;
   }, [properties, selectedType, selectedCity, priceRange, searchQuery, onlyFavorites, favorites, sortBy, maxDistance, permissionGranted, latitude, longitude, distanceTo]);
 
+  const sansPosition = filteredProperties.filter(p => !hasCoords(p)).length;
+
   // Seuls les favoris encore proposés sont comptés
   const favoriteCount = properties.filter(p => favorites.includes(p.id)).length;
-
-  const formatPrice = (price: number) => {
-    return new Intl.NumberFormat('fr-FR').format(price);
-  };
 
   const clearFilters = () => {
     setSelectedType('');
@@ -398,8 +305,9 @@ const BiensPublicsPage: React.FC = () => {
                   <select 
                     className="select select-bordered w-full"
                     value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as 'price-asc' | 'price-desc' | 'recent' | 'distance')}
+                    onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
                   >
+                    <option value="photos">Avec photos d'abord</option>
                     <option value="recent">Plus récents</option>
                     <option value="price-asc">Prix croissant</option>
                     <option value="price-desc">Prix décroissant</option>
@@ -515,10 +423,33 @@ const BiensPublicsPage: React.FC = () => {
               >
                 <List size={20} />
               </button>
+              {/* Sans aucun bien localisé, la carte serait vide */}
+              {properties.some(hasCoords) && (
+                <button
+                  aria-label="Affichage sur la carte"
+                  aria-pressed={viewMode === 'map'}
+                  onClick={() => setViewMode('map')}
+                  className={`p-2 rounded-lg ${viewMode === 'map' ? 'bg-primary text-primary-content' : 'bg-base-100'}`}
+                >
+                  <MapIcon size={20} />
+                </button>
+              )}
             </div>
           </div>
 
+          {viewMode === 'map' && filteredProperties.length > 0 && (
+            <Suspense fallback={<div className="h-[60vh] min-h-80 rounded-2xl bg-base-300 animate-pulse" />}>
+              <CarteBiens biens={filteredProperties} onVoir={setSelectedProperty} className="h-[60vh] min-h-80" />
+              {sansPosition > 0 && (
+                <p className="mt-3 text-sm text-base-content/70">
+                  {sansPosition > 1 ? `${sansPosition} biens n'ont pas de position et ne sont` : "1 bien n'a pas de position et n'est"} pas sur la carte.
+                </p>
+              )}
+            </Suspense>
+          )}
+
           {/* Properties Grid */}
+          {viewMode !== 'map' && (
           <div 
             className={`grid gap-6 ${viewMode === 'grid' ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3' : 'grid-cols-1'}`}
           >
@@ -536,7 +467,6 @@ const BiensPublicsPage: React.FC = () => {
                     : ''
                 }`}
                 onClick={() => {
-                  setActivePhotoIndex(0);
                   setSelectedProperty(property);
                 }}
               >
@@ -578,7 +508,7 @@ const BiensPublicsPage: React.FC = () => {
                       className={`w-10 h-10 inline-flex items-center justify-center rounded-full shadow transition-all hover:scale-110 ${
                         favorites.includes(property.id) ? 'bg-red-500 text-white' : 'bg-base-100/90 text-base-content/70'
                       }`}
-                      onClick={(e) => toggleFavorite(property.id, e)}
+                      onClick={(e) => { e.stopPropagation(); toggleFavorite(property.id); }}
                       aria-pressed={favorites.includes(property.id)}
                       aria-label="Favori"
                       title={favorites.includes(property.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}
@@ -587,7 +517,7 @@ const BiensPublicsPage: React.FC = () => {
                     </button>
                     <button
                       className="w-10 h-10 inline-flex items-center justify-center shadow bg-base-100/90 rounded-full hover:bg-base-100 transition-colors"
-                      onClick={(e) => shareProperty(property, e)}
+                      onClick={(e) => { e.stopPropagation(); partagerBien(property); }}
                       aria-label="Partager ce bien"
                       title="Partager ce bien"
                     >
@@ -654,6 +584,13 @@ const BiensPublicsPage: React.FC = () => {
                     )}
                   </div>
 
+                  {disponibleAPartirDu(property) && (
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-base-content mb-4">
+                      <CalendarDays size={14} aria-hidden="true" className="text-primary shrink-0" />
+                      Libre à partir du {disponibleAPartirDu(property)}
+                    </p>
+                  )}
+
                   {/* Amenities : seulement ceux cochés par le gestionnaire */}
                   {property.amenities.length > 0 && (
                   <div className="flex flex-wrap gap-1 mb-4">
@@ -692,6 +629,7 @@ const BiensPublicsPage: React.FC = () => {
               </div>
             ))}
           </div>
+          )}
 
           {/* Panne de connexion ou de serveur */}
           {!loadingProperties && loadError && (
@@ -775,198 +713,13 @@ const BiensPublicsPage: React.FC = () => {
               {/* Une seule zone défile ; Réserver et Contacter restent visibles en dessous.
                   Avant, il fallait faire défiler un cadre dans un cadre pour les trouver. */}
               <div className="flex-1 min-h-0 overflow-y-auto">
-              {/* Modal Header Image / Carousel */}
-              <div className="relative h-56 sm:h-72 bg-base-200">
-                {selectedProperty.photos && selectedProperty.photos.length > 1 ? (
-                  <>
-                    <img
-                      src={selectedProperty.photos[activePhotoIndex]}
-                      alt={selectedProperty.titre}
-                      className="w-full h-full object-cover transition-all duration-300"
-                    />
-                    {/* Carousel Controls */}
-                    <button
-                      onClick={() => setActivePhotoIndex(i => Math.max(0, i - 1))}
-                      disabled={activePhotoIndex === 0}
-                      aria-label="Photo précédente"
-                      className="absolute left-3 top-1/2 -translate-y-1/2 p-2 bg-black/50 text-white rounded-full hover:bg-black/70 disabled:opacity-30"
-                    >‹</button>
-                    <button
-                      onClick={() => setActivePhotoIndex(i => Math.min(selectedProperty.photos.length - 1, i + 1))}
-                      disabled={activePhotoIndex === selectedProperty.photos.length - 1}
-                      aria-label="Photo suivante"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 p-2 bg-black/50 text-white rounded-full hover:bg-black/70 disabled:opacity-30"
-                    >›</button>
-                    {/* Dots */}
-                    <div className="absolute bottom-16 left-0 right-0 flex justify-center gap-1.5">
-                      {selectedProperty.photos.map((_: string, i: number) => (
-                        <button key={i} onClick={() => setActivePhotoIndex(i)} aria-label={`Photo ${i + 1}`}
-                          className={`w-2 h-2 rounded-full transition-all ${ i === activePhotoIndex ? 'bg-base-100 scale-125' : 'bg-base-100/50' }`}
-                        />
-                      ))}
-                    </div>
-                  </>
-                ) : selectedProperty.image ? (
-                  <img
-                    src={selectedProperty.image}
-                    alt={selectedProperty.titre}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <NoPhotoPlaceholder className="w-full h-full pb-16" iconSize={40} />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent pointer-events-none" />
-                <div className="absolute bottom-4 left-6 text-white">
-                  <span className={`px-3 py-1 rounded-full text-xs font-bold mb-2 inline-block
-                    ${selectedProperty.type === 'Villa' ? 'bg-amber-500' : 
-                      selectedProperty.type === 'Appartement' ? 'bg-teal-500' :
-                      'bg-gray-500'}`}
-                  >
-                    {selectedProperty.type}
-                  </span>
-                  <h2 id="fiche-bien-titre" className="text-2xl font-bold">{selectedProperty.titre}</h2>
-                  <div className="flex items-center gap-1 text-white/80 mt-1">
-                    <MapPin size={14} />
-                    <span>{formatLocation(selectedProperty)}</span>
-                  </div>
+                <PhotosBien key={selectedProperty.id} bien={selectedProperty} titreId="fiche-bien-titre" className="h-56 sm:h-72" />
+                <div className="p-4 sm:p-6">
+                  <DetailsBien bien={selectedProperty} geo={geo} favori={favorites.includes(selectedProperty.id)} onFavori={() => toggleFavorite(selectedProperty.id)} />
+                  <Link to={cheminBien(selectedProperty.id)} className="mt-4 min-h-11 inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline">
+                    Ouvrir la page de ce bien <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
                 </div>
-              </div>
-
-              {/* Modal Content */}
-              <div className="p-4 sm:p-6">
-                <div className="flex items-center justify-between mb-6">
-                  <div>
-                    {selectedProperty.loyer > 0 ? (
-                      <>
-                        {selectedProperty.isBuilding && <span className="text-xs text-base-content/60 block">Immeuble entier</span>}
-                        <span className="text-3xl font-extrabold text-primary">
-                          {formatPrice(selectedProperty.loyer)}
-                        </span>
-                        <span className="text-base-content/60 ml-1">FCFA / mois</span>
-                      </>
-                    ) : (
-                      <span className="text-xl font-semibold text-base-content/60">Prix sur demande</span>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      className="btn btn-circle btn-ghost"
-                      onClick={(e) => toggleFavorite(selectedProperty.id, e)}
-                      aria-label="Favori"
-                      aria-pressed={favorites.includes(selectedProperty.id)}
-                      title={favorites.includes(selectedProperty.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}
-                    >
-                      <Heart size={20} className={favorites.includes(selectedProperty.id) ? 'fill-red-500 text-red-500' : ''} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-circle btn-ghost"
-                      onClick={(e) => shareProperty(selectedProperty, e)}
-                      aria-label="Partager ce bien"
-                      title="Partager ce bien"
-                    >
-                      <Share2 size={20} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Specs Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-6">
-                  <div className="text-center p-4 bg-base-200 rounded-xl">
-                    <Maximize2 size={24} className="mx-auto mb-2 text-primary" />
-                    <div className="font-bold">{selectedProperty.surface > 0 ? `${formatSurface(selectedProperty.surface)} m²` : 'N/C'}</div>
-                    <div className="text-xs text-base-content/60">Surface</div>
-                  </div>
-                  <div className="text-center p-4 bg-base-200 rounded-xl">
-                    <Home size={24} className="mx-auto mb-2 text-primary" />
-                    <div className="font-bold">{selectedProperty.pieces || 'N/C'}</div>
-                    <div className="text-xs text-base-content/60">Pièces</div>
-                  </div>
-                  <div className="text-center p-4 bg-base-200 rounded-xl">
-                    <span className="text-2xl">🛏️</span>
-                    <div className="font-bold">{selectedProperty.chambres ?? 'N/C'}</div>
-                    <div className="text-xs text-base-content/60">Chambres</div>
-                  </div>
-                  <div className="text-center p-4 bg-base-200 rounded-xl">
-                    <span className="text-2xl">🚿</span>
-                    <div className="font-bold">{selectedProperty.sallesBain ?? 'N/C'}</div>
-                    <div className="text-xs text-base-content/60">SDB</div>
-                  </div>
-                </div>
-
-                {/* Description */}
-                <div className="mb-6">
-                  <h3 className="font-bold text-lg mb-2">Description</h3>
-                  <p className="text-base-content/70">{selectedProperty.description}</p>
-                </div>
-
-                {/* Amenities : seulement ceux cochés par le gestionnaire */}
-                {selectedProperty.amenities.length > 0 && (
-                <div className="mb-6">
-                  <h3 className="font-bold text-lg mb-2">Équipements</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedProperty.amenities.map((amenity, idx) => (
-                      <span 
-                        key={idx} 
-                        className="px-3 py-2 bg-primary/10 text-primary rounded-full text-sm font-medium"
-                      >
-                        ✓ {amenity}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                )}
-
-                {/* Contact & Directions */}
-                <div className="flex flex-col gap-3">
-                  {/* Vidéo choisie par le gestionnaire : simple lien externe,
-                      pas d'iframe (la CSP frame-src bloquerait la plupart des hébergeurs) */}
-                  {selectedProperty.video && (
-                    <a
-                      href={selectedProperty.video}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn btn-outline rounded-xl py-3 gap-2"
-                    >
-                      <PlayCircle size={18} />
-                      Voir la vidéo
-                    </a>
-                  )}
-                  {/* Itinéraire : seulement si le bien a des coordonnées GPS */}
-                  {selectedProperty && hasCoords(selectedProperty) && (
-                    permissionGranted ? (
-                      <a
-                        href={getDirectionsUrl(selectedProperty.latitude as number, selectedProperty.longitude as number)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-secondary-fade rounded-xl py-3 gap-2"
-                      >
-                        <Navigation size={18} />
-                        Voir l'itinéraire
-                        {distanceTo(selectedProperty) !== null && (
-                          <span className="badge badge-ghost ml-2">
-                            {distanceTo(selectedProperty)?.toFixed(1)} km
-                          </span>
-                        )}
-                      </a>
-                    ) : (
-                      <button
-                        onClick={requestLocation}
-                        disabled={geoLoading}
-                        className="btn btn-secondary rounded-xl py-3 gap-2"
-                      >
-                        {geoLoading ? (
-                          <Loader2 size={18} className="animate-spin" />
-                        ) : (
-                          <Navigation size={18} />
-                        )}
-                        {geoLoading ? 'Localisation...' : 'Activer ma position pour voir l\'itinéraire'}
-                      </button>
-                    )
-                  )}
-                </div>
-              </div>
               </div>
 
               {/* Actions principales, toujours visibles */}
@@ -990,7 +743,7 @@ const BiensPublicsPage: React.FC = () => {
       </AnimatePresence>
 
       {contactProperty && (
-        <ContactAgence bien={contactProperty} lien={lienBien(contactProperty.id)} onClose={() => setContactProperty(null)} />
+        <ContactAgence bien={contactProperty} onClose={() => setContactProperty(null)} />
       )}
     </PublicLayout>
   );

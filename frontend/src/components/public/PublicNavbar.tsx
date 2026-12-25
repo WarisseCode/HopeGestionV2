@@ -56,7 +56,7 @@ const PublicNavbar: React.FC = () => {
                             <Link
                                 to="/biens-disponibles"
                                 className={`font-semibold text-primary hover:text-primary transition-colors ${
-                                    location.pathname === '/biens-disponibles' ? 'text-primary font-bold' : ''
+                                    location.pathname.startsWith('/biens-disponibles') ? 'text-primary font-bold' : ''
                                 }`}
                             >
                                 Biens disponibles
