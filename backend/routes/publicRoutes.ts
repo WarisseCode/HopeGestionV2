@@ -6,9 +6,12 @@ import pool from '../db/database';
 import { getMaintenanceStatus, emergencyDisableMaintenance } from '../middleware/maintenanceMiddleware';
 import { lotEquipementLabels } from '../utils/lotEquipements';
 import { sanitizePhotosPubliques, toStringArray, detailLabels } from '../utils/immeubleMode';
-import { LOT_PROPOSE_AU_PUBLIC } from '../utils/reservationPublique';
+import { LOT_PROPOSE_AU_PUBLIC, normaliserTelephone } from '../utils/reservationPublique';
 
 const router = Router();
+
+// « 50.00 » (numeric PostgreSQL) → « 50 », « 62.50 » → « 62,5 »
+const formatSurface = (surface: unknown): string => String(Number(surface)).replace('.', ',');
 
 // Coordonnée GPS ou null si absente/illisible. 0 est gardé (parseFloat(x) || défaut l'écartait).
 const toCoordinate = (value: unknown): number | null => {
@@ -123,7 +126,7 @@ router.get('/lots', async (req: Request, res: Response) => {
                 ? (item.titre || `${typeLabel} ${location}`) 
                 // Surface « 0.00 » (chaîne non vide, donc vraie) : pas de « 0.00m² » dans le titre.
                 : [typeLabel,
-                   !(item.description && item.description.length > 10) && Number(item.surface) > 0 ? `${item.surface}m²` : '',
+                   !(item.description && item.description.length > 10) && Number(item.surface) > 0 ? `${formatSurface(item.surface)} m²` : '',
                    location].filter(Boolean).join(' ');
 
             // Équipements : uniquement ceux cochés par le gestionnaire (lots.equipements).
@@ -144,7 +147,7 @@ router.get('/lots', async (req: Request, res: Response) => {
                 // (évite « de 0m² » et un « situé » sans lieu quand ville/quartier sont vides).
                 description: item.description || [
                     typeLabel,
-                    isBuilding ? 'entier' : (Number(item.surface) > 0 ? `de ${item.surface}m²` : ''),
+                    isBuilding ? 'entier' : (Number(item.surface) > 0 ? `de ${formatSurface(item.surface)} m²` : ''),
                     location ? `situé ${location}` : '',
                 ].filter(Boolean).join(' '),
                 surface: item.surface || 0,
@@ -264,7 +267,7 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
             titre: entier ? lot.immeuble_nom : undefined,
             type: (entier ? lot.building_type : lot.type) || 'Appartement',
             description: (entier ? lot.building_description || lot.description : lot.description)
-                || [lot.type, Number(lot.surface) > 0 ? `de ${lot.surface}m²` : ''].filter(Boolean).join(' '),
+                || [lot.type, Number(lot.surface) > 0 ? `de ${formatSurface(lot.surface)} m²` : ''].filter(Boolean).join(' '),
             surface: lot.surface || 0,
             loyer: lot.loyer_mensuel || 0,
             pieces: lot.nb_pieces || 0,
@@ -285,6 +288,55 @@ router.get('/lots/:id', async (req: Request, res: Response) => {
         });
     } catch (error) {
         console.error('Error fetching public lot:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    } finally {
+        client.release();
+    }
+});
+
+// Numéro affiché au clic sur « Contacter » : volontairement absent de la liste des biens, et
+// limité par connexion, pour qu'un robot ne puisse pas aspirer les numéros de toutes les agences.
+const contactLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 40, // beaucoup d'abonnés mobiles partagent la même adresse IP
+    message: { message: 'Trop de demandes depuis cette connexion. Réessayez dans une heure.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+});
+
+// GET /api/public/lots/:id/contact - Numéro de l'agence qui gère un bien proposé au public.
+// Il n'existe pas de table « agence » : son numéro est celui du compte du gestionnaire lié au
+// propriétaire du bien (jamais celui du propriétaire, donnée privée). Le compte principal passe
+// avant ses collaborateurs (comptes créés par un autre gestionnaire, voir utils/templateAgency.ts).
+router.get('/lots/:id/contact', contactLimiter, async (req: Request, res: Response) => {
+    const id = req.params.id || '';
+    if (!/^\d{1,9}$/.test(id)) return res.status(400).json({ message: 'ID invalide' });
+    const client = await pool.connect();
+    try {
+        await client.query("SELECT set_config('app.current_owner_id', '-1', true)");
+        const bien = await client.query(
+            `SELECT b.owner_id FROM lots l JOIN buildings b ON l.building_id = b.id
+              WHERE l.id = $1 AND ${LOT_PROPOSE_AU_PUBLIC}`,
+            [parseInt(id, 10)]
+        );
+        if (!bien.rows[0]) return res.status(404).json({ message: "Ce bien n'est plus disponible" });
+
+        const comptes = await client.query(
+            `SELECT u.telephone
+               FROM owner_user ou
+               JOIN users u ON u.id = ou.user_id
+               LEFT JOIN users c ON c.id = u.created_by
+              WHERE ou.owner_id = $1 AND ou.is_active = TRUE
+                AND u.role = 'gestionnaire' AND LOWER(u.statut) = 'actif'
+                AND COALESCE(u.is_guest, FALSE) = FALSE
+              ORDER BY (u.created_by IS NOT NULL AND c.role IS DISTINCT FROM 'admin'), ou.id`,
+            [bien.rows[0].owner_id]
+        );
+        // Premier numéro utilisable : un compte Google incomplet a « google_… » à la place.
+        const telephone = comptes.rows.map(r => normaliserTelephone(r.telephone)).find(Boolean) ?? null;
+        res.json({ telephone });
+    } catch (error) {
+        console.error('Error fetching public contact:', error);
         res.status(500).json({ message: 'Erreur serveur' });
     } finally {
         client.release();

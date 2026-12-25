@@ -2641,3 +2641,12 @@ Mis à jour automatiquement après chaque tâche.
   - Route dédiée `GET /api/reservations/a-traiter`, avec le même filtre par propriétaire que la liste, au lieu de charger toutes les réservations.
   - Relecture chaque minute (comme la cloche) et au retour sur l'onglet, jamais quand l'onglet est caché. La page Réservations met le compteur à jour aussitôt.
 - **Problèmes rencontrés** : la barre du bas pouvait afficher un « 0 » quand il n'y avait aucune alerte ; corrigé au passage.
+
+### T-153 : Page des biens : contacter l'agence, partage, favoris, recherche
+- **Date** : 2026-12-25
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Étape 2 de l'analyse de `/biens-disponibles`. « Contacter » donne le numéro de l'agence (appel ou WhatsApp avec message prérempli). Le partage, les favoris (avec un filtre « Favoris ») et la recherche (accents, plusieurs mots, équipements, immeuble) fonctionnent. Réserver et Contacter restent visibles en bas de la fiche, Échap la ferme, et une panne affiche « Les biens ne se chargent pas » avec « Réessayer ».
+- **Fichiers touchés** : `backend/routes/publicRoutes.ts`, `backend/tests/routes/public.contact.test.ts` (nouveau), `frontend/src/pages/public/BiensPublicsPage.tsx`, `frontend/src/components/public/ContactAgence.tsx` (nouveau), `frontend/src/utils/rechercheBiens.ts` (nouveau), `frontend/src/components/public/PropertyCarousel.tsx`, `frontend/src/App.tsx`
+- **Décisions & justifications** : Il n'existe pas de table « agence » : le numéro est celui du compte du gestionnaire lié au bien (compte principal avant ses collaborateurs), jamais celui du propriétaire. Il est servi au clic par `GET /api/public/lots/:id/contact`, limité à 40 par heure et par connexion, et reste absent de la liste pour éviter l'aspiration des numéros. Sans numéro valable, la fenêtre propose la réservation. L'ancienne adresse `/biens?property=` des liens déjà partagés redirige vers la bonne page.
+- **Problèmes rencontrés** : Montants et surfaces arrivent en texte (« 50.00 ») : convertis à la lecture. Vérifié avec RLS activé, sur ordinateur et à 390 et 320 px.
