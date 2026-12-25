@@ -19,6 +19,7 @@ import {
   CalendarCheck,
   BedDouble, Bath,
   PlayCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { useSearchParams, Link } from 'react-router-dom';
 import PublicLayout from '../../layout/PublicLayout';
@@ -27,8 +28,9 @@ import NoPhotoPlaceholder from '../../components/ui/NoPhotoPlaceholder';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
-
-// Property interface matching API response
+import toast from 'react-hot-toast';
+import ContactAgence from '../../components/public/ContactAgence';
+import { correspondRecherche } from '../../utils/rechercheBiens';
 
 // Property interface matching API response
 interface PublicProperty {
@@ -51,6 +53,8 @@ interface PublicProperty {
   sallesBain: number | null;
   ville: string;
   quartier: string;
+  adresse?: string;
+  immeuble?: string;
   // null = coordonnées inconnues (avant : coordonnées d'Abidjan par défaut).
   latitude: number | null;
   longitude: number | null;
@@ -66,6 +70,11 @@ const formatLocation = (p: Pick<PublicProperty, 'quartier' | 'ville'>): string =
 
 const hasCoords = (p: Pick<PublicProperty, 'latitude' | 'longitude'>): p is { latitude: number; longitude: number } =>
   typeof p.latitude === 'number' && typeof p.longitude === 'number';
+
+const formatSurface = (surface: number) => surface.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+
+// Même adresse que celle ouverte par le carrousel de l'accueil : la fiche s'affiche directement.
+const lienBien = (id: string | number) => `${window.location.origin}/biens-disponibles?property=${id}`;
 
 const BiensPublicsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -101,13 +110,22 @@ const BiensPublicsPage: React.FC = () => {
 
   const shareProperty = (property: PublicProperty, e: React.MouseEvent) => {
     e.stopPropagation();
-    const url = `${window.location.origin}/biens?property=${property.id}`;
+    const url = lienBien(property.id);
     if (navigator.share) {
-      navigator.share({ title: property.titre, text: property.description, url });
+      // Refus = le visiteur a fermé le menu de partage : rien à signaler
+      navigator.share({ title: property.titre, text: property.description, url }).catch(() => undefined);
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(url)
+        .then(() => toast.success('Lien copié'))
+        .catch(() => window.prompt('Copiez ce lien :', url));
     } else {
-      navigator.clipboard.writeText(url).then(() => alert('Lien copié !'));
+      window.prompt('Copiez ce lien :', url);
     }
   };
+
+  // Favoris seuls : sans ce filtre, un bien mis en favori n'était retrouvable nulle part
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [contactProperty, setContactProperty] = useState<PublicProperty | null>(null);
 
   // Photo carousel state for modal
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
@@ -134,20 +152,44 @@ const BiensPublicsPage: React.FC = () => {
   // Fetch properties from API
   const [properties, setProperties] = useState<PublicProperty[]>([]);
   const [loadingProperties, setLoadingProperties] = useState(true);
+  // Panne : à distinguer de « Aucun bien trouvé »
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const fetchProperties = async () => {
       try {
-        const data = await apiCall<any[]>(`${API_URL}/public/lots`);
-        setProperties(data);
+        const data = await apiCall<PublicProperty[]>(`${API_URL}/public/lots`);
+        // Le serveur renvoie les montants et surfaces en texte (« 155000.00 »)
+        setProperties(data.map(p => ({ ...p, loyer: Number(p.loyer) || 0, surface: Number(p.surface) || 0 })));
       } catch (err) {
         console.error('Error fetching properties:', err);
+        setLoadError(true);
       } finally {
         setLoadingProperties(false);
       }
     };
     fetchProperties();
-  }, []);
+  }, [attempt]);
+
+  const retry = () => { setLoadError(false); setLoadingProperties(true); setAttempt(n => n + 1); };
+
+  // Fiche ou fenêtre de contact ouverte : Échap ferme la plus récente, la page derrière ne défile plus
+  const closeProperty = () => setSelectedProperty(null);
+  const modalOpen = !!selectedProperty || !!contactProperty;
+  const contactOpen = !!contactProperty;
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (contactOpen) setContactProperty(null);
+      else setSelectedProperty(null);
+    };
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = overflow; document.removeEventListener('keydown', onKey); };
+  }, [modalOpen, contactOpen]);
 
   // Derive types and cities from fetched data
   const types = useMemo(() => [...new Set(properties.map(p => p.type))], [properties]);
@@ -156,7 +198,7 @@ const BiensPublicsPage: React.FC = () => {
   // Handle property URL parameter - scroll to and highlight property from carousel
   useEffect(() => {
     const propertyId = searchParams.get('property');
-    if (propertyId) {
+    if (propertyId && !loadingProperties && !loadError) {
       // l'id dans l'URL est probablement un string normal ou un "b-ID"
       const idStr = propertyId;
       const idNum = parseInt(propertyId);
@@ -175,6 +217,7 @@ const BiensPublicsPage: React.FC = () => {
             
             // Open the property modal after a short delay
             setTimeout(() => {
+              setActivePhotoIndex(0);
               setSelectedProperty(property);
             }, 500);
           }
@@ -187,9 +230,13 @@ const BiensPublicsPage: React.FC = () => {
         setTimeout(() => {
           setHighlightedPropertyId(null);
         }, 3000);
+      } else {
+        // Lien partagé d'un bien loué ou retiré depuis
+        toast("Ce bien n'est plus disponible. Voici les autres biens proposés.", { id: 'bien-indisponible' });
+        setSearchParams({});
       }
     }
-  }, [searchParams, setSearchParams, properties]);
+  }, [searchParams, setSearchParams, properties, loadingProperties, loadError]);
 
   // Filter and sort properties
   const filteredProperties = useMemo(() => {
@@ -197,13 +244,8 @@ const BiensPublicsPage: React.FC = () => {
       if (selectedType && p.type !== selectedType) return false;
       if (selectedCity && p.ville !== selectedCity) return false;
       if (Number(p.loyer) < priceRange[0] || (priceRange[1] > 0 && Number(p.loyer) > priceRange[1])) return false;
-      if (searchQuery) {
-        const query = searchQuery.toLowerCase();
-        const matchesSearch = p.titre.toLowerCase().includes(query) || 
-               p.quartier.toLowerCase().includes(query) ||
-               p.ville.toLowerCase().includes(query);
-        if (!matchesSearch) return false;
-      }
+      if (onlyFavorites && !favorites.includes(p.id)) return false;
+      if (!correspondRecherche(p, searchQuery)) return false;
       
       // Distance filter (only if geolocation is active and distance filter is set)
       if (maxDistance > 0 && permissionGranted && latitude && longitude) {
@@ -228,7 +270,10 @@ const BiensPublicsPage: React.FC = () => {
     }
 
     return filtered;
-  }, [properties, selectedType, selectedCity, priceRange, searchQuery, sortBy, maxDistance, permissionGranted, latitude, longitude, distanceTo]);
+  }, [properties, selectedType, selectedCity, priceRange, searchQuery, onlyFavorites, favorites, sortBy, maxDistance, permissionGranted, latitude, longitude, distanceTo]);
+
+  // Seuls les favoris encore proposés sont comptés
+  const favoriteCount = properties.filter(p => favorites.includes(p.id)).length;
 
   const formatPrice = (price: number) => {
     return new Intl.NumberFormat('fr-FR').format(price);
@@ -240,6 +285,7 @@ const BiensPublicsPage: React.FC = () => {
     setPriceRange([0, 0]);
     setSearchQuery('');
     setMaxDistance(0);
+    setOnlyFavorites(false);
   };
 
 
@@ -268,6 +314,7 @@ const BiensPublicsPage: React.FC = () => {
                 <Search size={20} className="text-base-content/50" />
                 <input
                   type="text"
+                  aria-label="Rechercher un bien"
                   placeholder="Rechercher par quartier, ville ou type de bien..."
                   className="w-full py-3 bg-transparent outline-none text-base-content"
                   value={searchQuery}
@@ -435,18 +482,34 @@ const BiensPublicsPage: React.FC = () => {
       <section className="py-12 bg-base-200 min-h-screen">
         <div className="max-w-7xl mx-auto px-4 md:px-8">
           {/* Controls */}
-          <div className="flex justify-between items-center mb-8">
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-8">
             <h2 className="text-xl font-bold text-base-content">
-              {filteredProperties.length} biens disponibles
+              {loadingProperties || loadError
+                ? 'Biens disponibles'
+                : `${filteredProperties.length} ${filteredProperties.length > 1 ? 'biens disponibles' : 'bien disponible'}`}
             </h2>
             <div className="flex items-center gap-2">
+              {(favoriteCount > 0 || onlyFavorites) && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyFavorites(v => !v)}
+                  aria-pressed={onlyFavorites}
+                  className={`h-10 px-3 inline-flex items-center gap-1.5 rounded-lg text-sm font-semibold ${onlyFavorites ? 'bg-primary text-primary-content' : 'bg-base-100 text-base-content'}`}
+                >
+                  <Heart size={16} aria-hidden="true" className={onlyFavorites ? 'fill-current' : ''} /> Favoris ({favoriteCount})
+                </button>
+              )}
               <button
+                aria-label="Affichage en grille"
+                aria-pressed={viewMode === 'grid'}
                 onClick={() => setViewMode('grid')}
                 className={`p-2 rounded-lg ${viewMode === 'grid' ? 'bg-primary text-primary-content' : 'bg-base-100'}`}
               >
                 <Grid3X3 size={20} />
               </button>
               <button
+                aria-label="Affichage en liste"
+                aria-pressed={viewMode === 'list'}
                 onClick={() => setViewMode('list')}
                 className={`p-2 rounded-lg ${viewMode === 'list' ? 'bg-primary text-primary-content' : 'bg-base-100'}`}
               >
@@ -512,17 +575,20 @@ const BiensPublicsPage: React.FC = () => {
                       </span>
                     )}
                     <button
-                      className={`p-2 rounded-full transition-all hover:scale-110 opacity-0 group-hover:opacity-100 ${
+                      className={`w-10 h-10 inline-flex items-center justify-center rounded-full shadow transition-all hover:scale-110 ${
                         favorites.includes(property.id) ? 'bg-red-500 text-white' : 'bg-base-100/90 text-base-content/70'
                       }`}
                       onClick={(e) => toggleFavorite(property.id, e)}
+                      aria-pressed={favorites.includes(property.id)}
+                      aria-label="Favori"
                       title={favorites.includes(property.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}
                     >
                       <Heart size={16} className={favorites.includes(property.id) ? 'fill-white' : ''} />
                     </button>
                     <button
-                      className="p-2 bg-base-100/90 rounded-full hover:bg-base-100 transition-colors opacity-0 group-hover:opacity-100"
+                      className="w-10 h-10 inline-flex items-center justify-center shadow bg-base-100/90 rounded-full hover:bg-base-100 transition-colors"
                       onClick={(e) => shareProperty(property, e)}
+                      aria-label="Partager ce bien"
                       title="Partager ce bien"
                     >
                       <Share2 size={16} className="text-base-content/70" />
@@ -565,7 +631,7 @@ const BiensPublicsPage: React.FC = () => {
                     {property.surface > 0 && (
                       <div className="flex items-center gap-1">
                         <Maximize2 size={14} />
-                        <span>{property.surface} m²</span>
+                        <span>{formatSurface(property.surface)} m²</span>
                       </div>
                     )}
                     {property.pieces > 0 && (
@@ -612,8 +678,14 @@ const BiensPublicsPage: React.FC = () => {
                       <CalendarCheck size={16} />
                       Réserver
                     </Link>
-                    <Button variant="ghost" className="rounded-xl border border-base-300">
-                      <Phone size={16} />
+                    <Button
+                      variant="ghost"
+                      className="rounded-xl border border-base-300"
+                      aria-label="Contacter l'agence"
+                      title="Contacter l'agence"
+                      onClick={(e) => { e.stopPropagation(); setContactProperty(property); }}
+                    >
+                      <Phone size={16} aria-hidden="true" />
                     </Button>
                   </div>
                 </div>
@@ -621,8 +693,20 @@ const BiensPublicsPage: React.FC = () => {
             ))}
           </div>
 
+          {/* Panne de connexion ou de serveur */}
+          {!loadingProperties && loadError && (
+            <div role="alert" className="text-center py-24">
+              <div className="w-24 h-24 bg-base-100 rounded-full flex items-center justify-center text-base-content/50 mx-auto mb-6">
+                <RefreshCw size={40} aria-hidden="true" />
+              </div>
+              <h3 className="text-2xl font-bold text-base-content mb-3">Les biens ne se chargent pas</h3>
+              <p className="text-base-content/70 mb-8 max-w-sm mx-auto">Vérifiez votre connexion internet, puis réessayez.</p>
+              <Button variant="primary" onClick={retry}>Réessayer</Button>
+            </div>
+          )}
+
           {/* Empty State */}
-          {!loadingProperties && filteredProperties.length === 0 && (
+          {!loadingProperties && !loadError && filteredProperties.length === 0 && (
             <div className="text-center py-24">
               <div className="w-24 h-24 bg-base-200 rounded-full flex items-center justify-center text-base-content/30 mx-auto mb-6 shadow-inner">
                 <Home size={48} />
@@ -666,17 +750,33 @@ const BiensPublicsPage: React.FC = () => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-            onClick={() => setSelectedProperty(null)}
+            onClick={closeProperty}
           >
             <motion.div
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-base-100 rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="fiche-bien-titre"
+              className="relative bg-base-100 rounded-3xl max-w-4xl w-full max-h-[90vh] supports-[height:100dvh]:max-h-[90dvh] overflow-hidden shadow-2xl flex flex-col"
               onClick={(e) => e.stopPropagation()}
             >
+              <button
+                type="button"
+                autoFocus
+                onClick={closeProperty}
+                aria-label="Fermer"
+                className="absolute top-4 right-4 z-10 w-11 h-11 inline-flex items-center justify-center bg-base-100/90 rounded-full hover:bg-base-100 shadow"
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+
+              {/* Une seule zone défile ; Réserver et Contacter restent visibles en dessous.
+                  Avant, il fallait faire défiler un cadre dans un cadre pour les trouver. */}
+              <div className="flex-1 min-h-0 overflow-y-auto">
               {/* Modal Header Image / Carousel */}
-              <div className="relative h-72 bg-base-200">
+              <div className="relative h-56 sm:h-72 bg-base-200">
                 {selectedProperty.photos && selectedProperty.photos.length > 1 ? (
                   <>
                     <img
@@ -688,17 +788,19 @@ const BiensPublicsPage: React.FC = () => {
                     <button
                       onClick={() => setActivePhotoIndex(i => Math.max(0, i - 1))}
                       disabled={activePhotoIndex === 0}
+                      aria-label="Photo précédente"
                       className="absolute left-3 top-1/2 -translate-y-1/2 p-2 bg-black/50 text-white rounded-full hover:bg-black/70 disabled:opacity-30"
                     >‹</button>
                     <button
                       onClick={() => setActivePhotoIndex(i => Math.min(selectedProperty.photos.length - 1, i + 1))}
                       disabled={activePhotoIndex === selectedProperty.photos.length - 1}
+                      aria-label="Photo suivante"
                       className="absolute right-3 top-1/2 -translate-y-1/2 p-2 bg-black/50 text-white rounded-full hover:bg-black/70 disabled:opacity-30"
                     >›</button>
                     {/* Dots */}
                     <div className="absolute bottom-16 left-0 right-0 flex justify-center gap-1.5">
                       {selectedProperty.photos.map((_: string, i: number) => (
-                        <button key={i} onClick={() => setActivePhotoIndex(i)}
+                        <button key={i} onClick={() => setActivePhotoIndex(i)} aria-label={`Photo ${i + 1}`}
                           className={`w-2 h-2 rounded-full transition-all ${ i === activePhotoIndex ? 'bg-base-100 scale-125' : 'bg-base-100/50' }`}
                         />
                       ))}
@@ -713,13 +815,7 @@ const BiensPublicsPage: React.FC = () => {
                 ) : (
                   <NoPhotoPlaceholder className="w-full h-full pb-16" iconSize={40} />
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                <button
-                  onClick={() => setSelectedProperty(null)}
-                  className="absolute top-4 right-4 p-2 bg-base-100/90 rounded-full hover:bg-base-100"
-                >
-                  <X size={20} />
-                </button>
+                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent pointer-events-none" />
                 <div className="absolute bottom-4 left-6 text-white">
                   <span className={`px-3 py-1 rounded-full text-xs font-bold mb-2 inline-block
                     ${selectedProperty.type === 'Villa' ? 'bg-amber-500' : 
@@ -728,7 +824,7 @@ const BiensPublicsPage: React.FC = () => {
                   >
                     {selectedProperty.type}
                   </span>
-                  <h2 className="text-2xl font-bold">{selectedProperty.titre}</h2>
+                  <h2 id="fiche-bien-titre" className="text-2xl font-bold">{selectedProperty.titre}</h2>
                   <div className="flex items-center gap-1 text-white/80 mt-1">
                     <MapPin size={14} />
                     <span>{formatLocation(selectedProperty)}</span>
@@ -737,7 +833,7 @@ const BiensPublicsPage: React.FC = () => {
               </div>
 
               {/* Modal Content */}
-              <div className="p-6 max-h-96 overflow-y-auto">
+              <div className="p-4 sm:p-6">
                 <div className="flex items-center justify-between mb-6">
                   <div>
                     {selectedProperty.loyer > 0 ? (
@@ -753,10 +849,23 @@ const BiensPublicsPage: React.FC = () => {
                     )}
                   </div>
                   <div className="flex gap-2">
-                    <button className="btn btn-circle btn-ghost">
-                      <Heart size={20} />
+                    <button
+                      type="button"
+                      className="btn btn-circle btn-ghost"
+                      onClick={(e) => toggleFavorite(selectedProperty.id, e)}
+                      aria-label="Favori"
+                      aria-pressed={favorites.includes(selectedProperty.id)}
+                      title={favorites.includes(selectedProperty.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                    >
+                      <Heart size={20} className={favorites.includes(selectedProperty.id) ? 'fill-red-500 text-red-500' : ''} />
                     </button>
-                    <button className="btn btn-circle btn-ghost">
+                    <button
+                      type="button"
+                      className="btn btn-circle btn-ghost"
+                      onClick={(e) => shareProperty(selectedProperty, e)}
+                      aria-label="Partager ce bien"
+                      title="Partager ce bien"
+                    >
                       <Share2 size={20} />
                     </button>
                   </div>
@@ -766,7 +875,7 @@ const BiensPublicsPage: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-6">
                   <div className="text-center p-4 bg-base-200 rounded-xl">
                     <Maximize2 size={24} className="mx-auto mb-2 text-primary" />
-                    <div className="font-bold">{selectedProperty.surface > 0 ? `${selectedProperty.surface} m²` : 'N/C'}</div>
+                    <div className="font-bold">{selectedProperty.surface > 0 ? `${formatSurface(selectedProperty.surface)} m²` : 'N/C'}</div>
                     <div className="text-xs text-base-content/60">Surface</div>
                   </div>
                   <div className="text-center p-4 bg-base-200 rounded-xl">
@@ -856,26 +965,33 @@ const BiensPublicsPage: React.FC = () => {
                       </button>
                     )
                   )}
-                  
-                  <div className="flex gap-3">
-                    <Link 
-                      to={`/reserver/${selectedProperty.id}`}
-                      className="btn btn-primary flex-1 rounded-xl py-3 gap-2"
-                    >
-                      <CalendarCheck size={18} />
-                      Réserver ce bien
-                    </Link>
-                    <Button variant="secondary" className="flex-1 rounded-xl py-3 border border-base-300">
-                      <Phone size={18} className="mr-2" />
-                      Contacter
-                    </Button>
-                  </div>
                 </div>
+              </div>
+              </div>
+
+              {/* Actions principales, toujours visibles */}
+              <div className="shrink-0 flex gap-2 sm:gap-3 p-3 sm:px-6 border-t border-base-300 bg-base-100">
+                <Link to={`/reserver/${selectedProperty.id}`} className="btn btn-primary flex-1 min-h-12 rounded-xl gap-2 px-2">
+                  <CalendarCheck size={18} aria-hidden="true" />
+                  Réserver
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setContactProperty(selectedProperty)}
+                  className="btn btn-outline flex-1 min-h-12 rounded-xl gap-2 px-2"
+                >
+                  <Phone size={18} aria-hidden="true" />
+                  Contacter
+                </button>
               </div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {contactProperty && (
+        <ContactAgence bien={contactProperty} lien={lienBien(contactProperty.id)} onClose={() => setContactProperty(null)} />
+      )}
     </PublicLayout>
   );
 };

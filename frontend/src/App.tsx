@@ -160,6 +160,8 @@ const AdminHostGate: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   return <>{children}</>;
 };
 
+const AncienLienBiens = () => <Navigate to={`/biens-disponibles${useLocation().search}`} replace />;
+
 const App: React.FC = () => {
   const handleLogout = () => {
     logoutUser();
@@ -196,6 +198,8 @@ const App: React.FC = () => {
             <Route path="/fonctionnalites/modules" element={<ModulesTransversesPage />} />
             <Route path="/a-propos" element={<AboutPage />} />
             <Route path="/biens-disponibles" element={<BiensPublicsPage />} />
+            {/* Ancienne adresse des liens partagés (T-153) : sans elle, ils menaient à une page introuvable */}
+            <Route path="/biens" element={<AncienLienBiens />} />
             <Route path="/cgu" element={<CguPage />} />
             <Route path="/cgv" element={<CgvPage />} />
             <Route path="/mentions-legales" element={<MentionsLegalesPage />} />

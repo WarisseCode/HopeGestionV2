@@ -89,7 +89,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({ property, onViewDetails }) 
           {property.surface > 0 && (
             <div className="flex items-center gap-1">
               <Maximize2 size={14} />
-              <span>{property.surface} m²</span>
+              <span>{Number(property.surface).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} m²</span>
             </div>
           )}
           {property.pieces > 0 && (
