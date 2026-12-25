@@ -61,6 +61,8 @@ const PublicReservation: React.FC = () => {
                         loyer_actuel: data.loyer,
                         // Ville/quartier peuvent être vides : on n'affiche que les parties renseignées
                         adresse: [data.quartier, data.ville].filter(Boolean).join(', ') || 'Localisation non précisée',
+                        // Entrée impossible avant cette date (bien encore occupé)
+                        disponible_le: data.disponibleLe || '',
                         images: data.image ? [data.image] : [],
                         coords: [data.latitude, data.longitude]
                     });
@@ -277,7 +279,7 @@ const PublicReservation: React.FC = () => {
                                 <div className="space-y-1">
                                     <label className="text-xs font-bold text-base-content/60 uppercase">Date souhaitée</label>
                                     <div className="relative">
-                                        <input required type="date" min={jourLocal()} max={jourLocal(1)} className="w-full pl-10 pr-4 py-3 bg-base-200 text-base-content border-none rounded-xl focus:ring-2 focus:ring-primary"
+                                        <input required type="date" min={lot?.disponible_le > jourLocal() && lot.disponible_le <= jourLocal(1) ? lot.disponible_le : jourLocal()} max={jourLocal(1)} className="w-full pl-10 pr-4 py-3 bg-base-200 text-base-content border-none rounded-xl focus:ring-2 focus:ring-primary"
                                             value={formData.date_debut} onChange={e => setFormData({...formData, date_debut: e.target.value})} />
                                         <Calendar size={18} className="absolute left-3 top-3.5 text-base-content/60" />
                                     </div>

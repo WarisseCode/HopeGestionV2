@@ -7,6 +7,7 @@ import type { PublicProperty } from '../../data/mockProperties';
 import Button from '../ui/Button';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
+import { photosDAbord } from '../../utils/biensPublics';
 import SkeletonLoader from '../ui/SkeletonLoader';
 import NoPhotoPlaceholder from '../ui/NoPhotoPlaceholder';
 
@@ -132,8 +133,8 @@ const PropertyCarousel: React.FC = () => {
   useEffect(() => {
     const fetchProperties = async () => {
       try {
-        const data = await apiCall<any[]>(`${API_URL}/public/lots`);
-        setProperties(data.slice(0, 10));
+        const data = await apiCall<PublicProperty[]>(`${API_URL}/public/lots`);
+        setProperties(photosDAbord(data).slice(0, 10));
       } catch (err) {
         console.error('Error fetching properties:', err);
       } finally {

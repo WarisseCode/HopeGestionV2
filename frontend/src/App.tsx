@@ -36,6 +36,7 @@ const LocatairePublicPage = lazyWithReload(() => import('./pages/public/Locatair
 const ModulesTransversesPage = lazyWithReload(() => import('./pages/public/ModulesTransversesPage'));
 const AboutPage = lazyWithReload(() => import('./pages/public/AboutPage'));
 const BiensPublicsPage = lazyWithReload(() => import('./pages/public/BiensPublicsPage'));
+const BienPublicPage = lazyWithReload(() => import('./pages/public/BienPublicPage'));
 const CguPage = lazyWithReload(() => import('./pages/public/CguPage'));
 const CgvPage = lazyWithReload(() => import('./pages/public/CgvPage'));
 const MentionsLegalesPage = lazyWithReload(() => import('./pages/public/MentionsLegalesPage'));
@@ -198,6 +199,7 @@ const App: React.FC = () => {
             <Route path="/fonctionnalites/modules" element={<ModulesTransversesPage />} />
             <Route path="/a-propos" element={<AboutPage />} />
             <Route path="/biens-disponibles" element={<BiensPublicsPage />} />
+            <Route path="/biens-disponibles/:id" element={<BienPublicPage />} />
             {/* Ancienne adresse des liens partagés (T-153) : sans elle, ils menaient à une page introuvable */}
             <Route path="/biens" element={<AncienLienBiens />} />
             <Route path="/cgu" element={<CguPage />} />
