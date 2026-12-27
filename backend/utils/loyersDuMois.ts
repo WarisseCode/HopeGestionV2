@@ -19,8 +19,8 @@ export const bailEnVigueur = (alias: string): string =>
 export const bailAvecLoyer = (alias: string): string =>
     `${bailEnVigueur(alias)} AND COALESCE(${alias}.type_contrat, 'location') NOT IN ('vente', 'reservation')`;
 
-const DU_MOIS = (colonne: string) =>
-    `${colonne} >= date_trunc('month', CURRENT_DATE) AND ${colonne} < date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'`;
+const DU_MOIS = (colonne: string, jour: string) =>
+    `${colonne} >= date_trunc('month', ${jour}) AND ${colonne} < date_trunc('month', ${jour}) + INTERVAL '1 month'`;
 
 /**
  * Sous-requête : une ligne par bail avec loyer, pour le mois en cours
@@ -32,17 +32,19 @@ const DU_MOIS = (colonne: string) =>
  *   ne sont rattachés à aucune échéance (les charges peuvent être encaissées à part). Un paiement rattaché n'est donc jamais compté deux fois.
  * - Reste : calculé bail par bail et jamais négatif, pour que l'avance d'un locataire ne
  *   masque pas le retard d'un autre.
+ *
+ * `jour` : expression SQL d'un jour du mois voulu (le mois en cours par défaut), jamais une saisie.
  */
-export const loyersDuMoisSql = (filtre: string): string => `
+export const loyersDuMoisSql = (filtre: string, jour = 'CURRENT_DATE'): string => `
     SELECT c.id, c.attendu, c.paye, GREATEST(0, c.attendu - c.paye) AS reste, c.echeance
     FROM (
         SELECT l.id,
                CASE WHEN e.nb > 0 OR l.type_paiement = 'echelonne' THEN COALESCE(e.total, 0)
                     ELSE COALESCE(l.loyer_actuel, 0) + COALESCE(l.charges_mensuelles, 0) END AS attendu,
                COALESCE(e.paye, 0) + COALESCE(r.paye, 0) AS paye,
-               COALESCE(e.premiere, (date_trunc('month', CURRENT_DATE) + make_interval(days => LEAST(
+               COALESCE(e.premiere, (date_trunc('month', ${jour}) + make_interval(days => LEAST(
                    COALESCE(NULLIF(l.jour_echeance, 0), 5),
-                   EXTRACT(DAY FROM date_trunc('month', CURRENT_DATE) + INTERVAL '1 month - 1 day')::int
+                   EXTRACT(DAY FROM date_trunc('month', ${jour}) + INTERVAL '1 month - 1 day')::int
                ) - 1))::date) AS echeance
         FROM leases l
         LEFT JOIN LATERAL (
@@ -51,16 +53,16 @@ export const loyersDuMoisSql = (filtre: string): string => `
                    SUM(CASE WHEN ps.status = 'paid' THEN GREATEST(COALESCE(ps.amount_paid, 0), ps.total_amount)
                             ELSE COALESCE(ps.amount_paid, 0) END) AS paye
             FROM payment_schedules ps
-            WHERE ps.lease_id = l.id AND ${DU_MOIS('ps.due_date')}
+            WHERE ps.lease_id = l.id AND ${DU_MOIS('ps.due_date', jour)}
         ) e ON TRUE
         LEFT JOIN LATERAL (
             SELECT SUM(pa.montant) AS paye
             FROM payments pa
             WHERE pa.lease_id = l.id AND pa.schedule_id IS NULL
-              AND LOWER(pa.type) IN ('loyer', 'charges') AND pa.statut = 'valide' AND ${DU_MOIS('pa.date_paiement')}
+              AND LOWER(pa.type) IN ('loyer', 'charges') AND pa.statut = 'valide' AND ${DU_MOIS('pa.date_paiement', jour)}
         ) r ON TRUE
         WHERE ${bailAvecLoyer('l')}
-          AND l.date_debut < date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'
+          AND l.date_debut < date_trunc('month', ${jour}) + INTERVAL '1 month'
           AND ${filtre}
     ) c
 `;

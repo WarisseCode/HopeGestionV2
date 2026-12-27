@@ -2701,3 +2701,17 @@ Mis à jour automatiquement après chaque tâche.
   - Les écrans parlent de messages « ouverts dans WhatsApp », car HopeGestion ignore s'ils ont été envoyés. Sans trace, l'assistant répond « aucune relance enregistrée » et non « jamais relancé ».
   - Le bouton « Copier » n'enregistre rien : copier un texte ne veut pas dire relancer.
 - **Remplace / modifie** : complète T-156 (la mention « Ouvert dans WhatsApp », non enregistrée, est remplacée par la date de la dernière relance)
+
+### T-158 : Rappels de loyer sur le tableau de bord du locataire
+- **Date** : 2026-12-28
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Le tableau de bord du locataire affiche ce qu'il reste à payer, la date limite et le retard éventuel. Une notification part automatiquement 5 jours avant l'échéance, le jour même, puis 3 jours après (ou à la fin du délai de tolérance du bail), tant que le loyer n'est pas payé. Étape 1 du plan « rappels de loyer » (étape 2 : page Relances du gestionnaire).
+- **Fichiers touchés** : `backend/services/RappelsLoyerService.ts` (nouveau), `backend/services/DashboardService.ts`, `backend/services/CronService.ts`, `backend/utils/loyersDuMois.ts`, `backend/scripts/runMigrations.ts` (migration `077_rappels_loyer`), `backend/tests/services/rappelsLoyer.test.ts` (nouveau), `frontend/src/components/dashboard/BandeauLoyer.tsx` (nouveau), `frontend/src/pages/LocataireDashboard.tsx`, `frontend/src/components/NotificationBell.tsx`, `frontend/src/utils/relances.ts`
+- **Décisions & justifications** :
+  - Même règle de calcul que le gestionnaire (`loyersDuMoisSql`), étendue au mois suivant : un loyer dû le 1er doit être rappelé avant la fin du mois. Une avance payée ce mois-ci est déduite.
+  - Registre `rappels_loyer` : un même rappel ne part jamais deux fois. Un rappel manqué est rattrapé pendant 2 jours seulement, pour ne pas écrire à tous les anciens retards à la mise en service.
+  - Compte rattaché au locataire par invitation ou e-mail vérifié. Le rattachement par téléphone est retiré : ce numéro n'est pas contrôlé à l'inscription et ouvrait les loyers d'un autre.
+  - Lecture propriétaire par propriétaire, avec le contexte RLS de chacun : un locataire et une tâche automatique n'en ont pas.
+- **Problèmes rencontrés** : l'ancien bandeau passait au mois suivant dès l'échéance dépassée (retard jamais affiché), oubliait les charges, et son bouton « Payer maintenant » menait à une page interdite aux locataires. Il est remplacé par « Voir mes paiements ».
+- **Limites** : mois en cours et suivant seulement, donc pas de rappel de retard pour une échéance des tout derniers jours du mois ; les mois précédents impayés viendront à l'étape 2. Le bailleur et la caution affichés sur cette page restent des valeurs fixes, à corriger.

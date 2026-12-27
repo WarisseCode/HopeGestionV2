@@ -1857,6 +1857,21 @@ const MIGRATIONS: Migration[] = [
             );
             CREATE INDEX IF NOT EXISTS idx_relances_tenant ON relances (tenant_id, created_at DESC);
         `
+    },
+    {
+        name: '077_rappels_loyer',
+        // Registre des rappels automatiques : la clé primaire empêche d'envoyer deux fois le même,
+        // même si le serveur redémarre pendant la tâche.
+        sql: `
+            CREATE TABLE IF NOT EXISTS rappels_loyer (
+                lease_id INTEGER NOT NULL REFERENCES leases(id) ON DELETE CASCADE,
+                echeance DATE NOT NULL,
+                etape VARCHAR(10) NOT NULL,
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (lease_id, echeance, etape)
+            );
+        `
     }
 ];
 

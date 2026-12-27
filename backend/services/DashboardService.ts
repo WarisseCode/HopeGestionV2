@@ -2,6 +2,7 @@
 // Logique métier dashboard — découplée du cycle HTTP.
 // Chaque méthode reçoit un dbClient (fourni par tenantGuard, RLS actif) + paramètres métier.
 
+import { aAfficher, bauxDuCompteSql, echeances, pourChaqueBailleur } from './RappelsLoyerService';
 import { PoolClient } from 'pg';
 import { cache, TTL } from '../utils/cache';
 import { bailEnVigueur, loyersDuMoisSql } from '../utils/loyersDuMois';
@@ -35,6 +36,8 @@ export interface LocataireStats {
     dateDebut?: string;
     dateFin?: string;
     recentPayments?: Record<string, unknown>[];
+    /** Loyers restant à payer, le plus urgent d'abord. jours < 0 : en retard. */
+    echeances?: { lease_id: number; logement: string; echeance: string; montant: number; jours: number }[];
 }
 
 export type KPIStatus = 'success' | 'warning' | 'danger';
@@ -158,82 +161,38 @@ export class DashboardService {
     }
 
     static async getLocataireStats(dbClient: PoolClient, userId: number): Promise<LocataireStats> {
-        const tenantResult = await dbClient.query(
-            'SELECT t.id, t.nom, t.prenoms FROM tenants t WHERE t.user_id = $1',
-            [userId]
-        );
-        let tenants = tenantResult.rows;
-
-        // Liaison auto par email/tel si pas de lien direct user_id → tenant
-        if (tenants.length === 0) {
-            const userResult = await dbClient.query('SELECT email, telephone FROM users WHERE id = $1', [userId]);
-            if (userResult.rows.length > 0) {
-                const { email, telephone } = userResult.rows[0];
-                const fallback = await dbClient.query(`
-                    SELECT id, nom, prenoms FROM tenants
-                    WHERE email = $1 OR telephone_principal = $2
-                `, [email, telephone]);
-                if (fallback.rows.length > 0) tenants = fallback.rows;
-            }
+        const parBailleur = await pourChaqueBailleur(dbClient, userId, async ownerId => {
+            const baux = (await dbClient.query(bauxDuCompteSql, [userId, ownerId])).rows;
+            const paiements = (await dbClient.query(
+                `SELECT id, montant, date_paiement FROM payments
+                 WHERE lease_id = ANY($1) ORDER BY date_paiement DESC LIMIT 10`, [baux.map((b: any) => b.id)])).rows;
+            return { baux, paiements, dus: await echeances(dbClient, ownerId, userId) };
+        });
+        const baux = parBailleur.flatMap(p => p.baux);
+        if (baux.length === 0) {
+            return { nomLogement: 'Aucun bail actif', loyerMensuel: 0, prochainPaiement: null, statutContrat: 'inactif', echeances: [] };
         }
 
-        if (tenants.length === 0) {
-            return { nomLogement: 'Aucun logement', loyerMensuel: 0, prochainPaiement: null, statutContrat: 'inactif' };
-        }
-
-        const tenantIds = tenants.map((t: any) => t.id);
-        const leaseResult = await dbClient.query(`
-            SELECT l.id, l.loyer_actuel, l.jour_echeance, l.statut, l.date_debut, l.date_fin,
-                   lo.ref_lot, b.nom as nom_immeuble
-            FROM leases l
-            JOIN lots lo ON l.lot_id = lo.id
-            JOIN buildings b ON lo.building_id = b.id
-            WHERE l.tenant_id = ANY($1) AND ${bailEnVigueur('l')}
-            ORDER BY l.date_debut DESC
-        `, [tenantIds]);
-
-        if (leaseResult.rows.length === 0) {
-            return { nomLogement: 'Aucun bail actif', loyerMensuel: 0, prochainPaiement: null, statutContrat: 'inactif' };
-        }
-
-        let totalLoyer = 0;
-        let nextPaymentDate: Date | null = null;
-        const logementsNames: string[] = [];
-        const leaseIds: number[] = [];
-
-        for (const lease of leaseResult.rows) {
-            totalLoyer += parseFloat(lease.loyer_actuel) || 0;
-            logementsNames.push(`${lease.ref_lot} (${lease.nom_immeuble})`);
-            leaseIds.push(lease.id);
-
-            const today = new Date();
-            const jour = lease.jour_echeance || 5;
-            let np = new Date(today.getFullYear(), today.getMonth(), jour);
-            if (np < today) np = new Date(today.getFullYear(), today.getMonth() + 1, jour);
-            if (!nextPaymentDate || np < nextPaymentDate) nextPaymentDate = np;
-        }
-
-        const paymentsResult = await dbClient.query(`
-            SELECT id, montant, date_paiement FROM payments
-            WHERE lease_id = ANY($1) ORDER BY date_paiement DESC LIMIT 10
-        `, [leaseIds]);
-
-        const recentPayments = paymentsResult.rows.map((p: any) => ({
-            id: p.id,
-            amount: parseFloat(p.montant),
-            date: p.date_paiement,
-            status: 'paid',
-            month: new Date(p.date_paiement).toLocaleString('fr-FR', { month: 'long' })
-        }));
+        const dus = aAfficher(parBailleur.flatMap(p => p.dus).sort((a, b) => a.jours - b.jours));
+        const recentPayments = parBailleur.flatMap(p => p.paiements)
+            .sort((a: any, b: any) => +new Date(b.date_paiement) - +new Date(a.date_paiement)).slice(0, 10)
+            .map((p: any) => ({
+                id: p.id,
+                amount: parseFloat(p.montant),
+                date: p.date_paiement,
+                status: 'paid',
+                month: new Date(p.date_paiement).toLocaleString('fr-FR', { month: 'long' })
+            }));
 
         return {
-            nomLogement: logementsNames.length > 1 ? `${logementsNames.length} Logements actifs` : logementsNames[0]!,
-            loyerMensuel: totalLoyer,
-            prochainPaiement: nextPaymentDate ? nextPaymentDate.toISOString().slice(0, 10) : null,
+            nomLogement: baux.length > 1 ? `${baux.length} Logements actifs` : `${baux[0].ref_lot} (${baux[0].nom_immeuble})`,
+            loyerMensuel: baux.reduce((s: number, b: any) => s + (parseFloat(b.loyer_actuel) || 0), 0),
+            prochainPaiement: dus[0]?.echeance ?? null, // null : tout est payé, avance comprise
             statutContrat: 'actif',
-            dateDebut: leaseResult.rows[0].date_debut,
-            dateFin: leaseResult.rows[0].date_fin,
+            dateDebut: baux[0].date_debut,
+            dateFin: baux[0].date_fin,
             recentPayments,
+            echeances: dus.map(({ lease_id, logement, echeance, montant, jours }) => ({ lease_id, logement, echeance, montant, jours })),
         };
     }
 

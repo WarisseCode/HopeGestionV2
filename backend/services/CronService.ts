@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import pool from '../db/database';
 import { NotificationService } from './notificationService';
+import { envoyerRappelsLoyer } from './RappelsLoyerService';
 
 export class CronService {
     static init() {
@@ -11,6 +12,15 @@ export class CronService {
             console.log('[CRON] Vérification rappels calendrier...');
             await this.checkReminders();
         });
+
+        // Chaque jour à 8h, heure du Bénin — rappels de loyer aux locataires qui ont un compte
+        cron.schedule('0 8 * * *', async () => {
+            try {
+                console.log(`[CRON] Rappels de loyer : ${await envoyerRappelsLoyer()} envoyé(s).`);
+            } catch (error) {
+                console.error('[CRON] Erreur rappels de loyer:', error);
+            }
+        }, { timezone: 'Africa/Porto-Novo' });
 
         // Toutes les 2h — alertes interventions et tâches
         cron.schedule('0 */2 * * *', async () => {
