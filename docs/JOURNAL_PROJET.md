@@ -2687,3 +2687,17 @@ Mis à jour automatiquement après chaque tâche.
   - Une réponse qui affirme qu'un message « a été envoyé » est refusée par le contrôle automatique.
   - L'écran indique « Ouvert dans WhatsApp », jamais « envoyé » : WhatsApp ne le confirme pas. Cette mention n'est pas enregistrée.
 - **Problèmes rencontrés** : le modèle envoie parfois `null` pour un paramètre facultatif, et Groq rejette alors la demande (erreur 400, « momentanément indisponible »). Le défaut touchait tous les outils : `null` est désormais accepté, et un outil mal rempli donne lieu à une nouvelle tentative. L'assistant distingue aussi le nombre de loyers et le nombre de locataires en retard.
+
+### T-157 : Historique des relances d'impayés
+- **Date** : 2026-12-27
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Chaque relance ouverte dans WhatsApp depuis l'assistant est enregistrée (date, mois, montant, auteur). La dernière s'affiche sous le nom du locataire dans l'assistant, qui signale aussi une relance récente. L'historique complet est dans l'onglet Paiements de la fiche du locataire.
+- **Fichiers touchés** : `backend/scripts/runMigrations.ts` (migration `076_relances`), `backend/routes/locataireRoutes.ts`, `backend/services/agent/outils.ts`, `backend/tests/routes/locataire.relances.test.ts` (nouveau), `backend/tests/services/agent.test.ts`, `frontend/src/api/relancesApi.ts` (nouveau), `frontend/src/utils/relances.ts` (nouveau), `frontend/src/components/locataires/HistoriqueRelances.tsx` (nouveau), `frontend/src/pages/LocataireDetails.tsx`, `frontend/src/components/assistant/Relances.tsx`, `CarteDonnees.tsx`, `AssistantPanel.tsx`
+- **Décisions & justifications** :
+  - Le montant et le mois sont relus par le serveur dans le message de l'assistant : le navigateur ne peut pas les changer.
+  - L'historique est rattaché au locataire : toute l'équipe qui gère son propriétaire le voit, et personne d'autre.
+  - Rouvrir le même message ne crée pas de seconde ligne.
+  - Les écrans parlent de messages « ouverts dans WhatsApp », car HopeGestion ignore s'ils ont été envoyés. Sans trace, l'assistant répond « aucune relance enregistrée » et non « jamais relancé ».
+  - Le bouton « Copier » n'enregistre rien : copier un texte ne veut pas dire relancer.
+- **Remplace / modifie** : complète T-156 (la mention « Ouvert dans WhatsApp », non enregistrée, est remplacée par la date de la dernière relance)

@@ -1838,6 +1838,25 @@ const MIGRATIONS: Migration[] = [
             CREATE INDEX IF NOT EXISTS idx_agent_messages_user_date ON agent_messages (user_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_agent_messages_date ON agent_messages (created_at);
         `
+    },
+    {
+        name: '076_relances',
+        // Relances d'impayés ouvertes dans WhatsApp, pour ne pas relancer deux fois un locataire.
+        // Pas de owner_id : la visibilité passe par le locataire (jointure sur tenants), elle suit
+        // donc toujours son propriétaire actuel. UNIQUE : rouvrir le même message ne compte qu'une fois.
+        sql: `
+            CREATE TABLE IF NOT EXISTS relances (
+                id SERIAL PRIMARY KEY,
+                tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                message_id INTEGER REFERENCES agent_messages(id) ON DELETE SET NULL,
+                periode VARCHAR(30),
+                montant NUMERIC(14, 2) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (message_id, tenant_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_relances_tenant ON relances (tenant_id, created_at DESC);
+        `
     }
 ];
 

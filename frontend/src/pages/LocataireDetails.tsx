@@ -13,6 +13,7 @@ import {
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Modal from '../components/ui/Modal';
+import HistoriqueRelances from '../components/locataires/HistoriqueRelances';
 import LocataireForm from '../components/locataires/LocataireForm';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -340,6 +341,7 @@ const LocataireDetails: React.FC = () => {
                 </table>
               </div>
             )}
+            <HistoriqueRelances locataireId={locataire.id} />
           </div>
         )}
 

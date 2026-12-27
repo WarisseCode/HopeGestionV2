@@ -159,6 +159,74 @@ router.get('/', protect, permissions.canRead('locataires'), tenantGuard, async (
 });
 
 // GET /api/locataires/:id - Détail complet
+// ── Relances d'impayés (préparées par l'assistant, ouvertes dans WhatsApp) ───
+// On sait que le message a été OUVERT, jamais qu'il a été envoyé : WhatsApp ne le dit pas.
+const COLONNES_RELANCE = 'r.id, r.tenant_id, r.periode, r.montant, r.created_at, u.nom AS auteur';
+
+// GET /api/locataires/relances - Dernière relance de chaque locataire. Avant « /:id », qui la capterait.
+router.get('/relances', protect, permissions.canRead('locataires'), tenantGuard, async (req: any, res: Response) => {
+    try {
+        const params: any[] = [];
+        const r = await req.dbClient.query(
+            `SELECT DISTINCT ON (r.tenant_id) ${COLONNES_RELANCE}
+               FROM relances r JOIN tenants t ON t.id = r.tenant_id LEFT JOIN users u ON u.id = r.user_id
+              WHERE t.deleted_at IS NULL${scopeByOwner(req, params, 't.owner_id')}
+              ORDER BY r.tenant_id, r.created_at DESC`, params);
+        res.json({ relances: r.rows });
+    } catch (error) {
+        console.error('Error fetching reminders:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// GET /api/locataires/:id/relances - Historique d'un locataire
+router.get('/:id/relances', protect, permissions.canRead('locataires'), tenantGuard, validate(tenantIdParam), async (req: any, res: Response) => {
+    try {
+        const params: any[] = [req.params.id];
+        const r = await req.dbClient.query(
+            `SELECT ${COLONNES_RELANCE}
+               FROM relances r JOIN tenants t ON t.id = r.tenant_id LEFT JOIN users u ON u.id = r.user_id
+              WHERE r.tenant_id = $1${scopeByOwner(req, params, 't.owner_id')}
+              ORDER BY r.created_at DESC LIMIT 50`, params);
+        res.json({ relances: r.rows });
+    } catch (error) {
+        console.error('Error fetching tenant reminders:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// POST /api/locataires/:id/relances - Enregistrer l'ouverture d'une relance dans WhatsApp.
+// Le navigateur n'envoie que le numéro du message : montant et mois sont relus dans la réponse
+// de l'assistant enregistrée pour CE compte, l'historique ne peut donc pas être falsifié.
+// Droit de lecture suffisant : qui peut préparer une relance doit pouvoir en laisser la trace.
+router.post('/:id/relances', protect, permissions.canRead('locataires'), tenantGuard,
+    validate([...tenantIdParam, body('message_id').isInt({ min: 1 }).withMessage('Message invalide')]),
+    async (req: any, res: Response) => {
+        try {
+            const tenantId = Number(req.params.id);
+            const params: any[] = [tenantId];
+            const locataire = await req.dbClient.query(
+                `SELECT t.id FROM tenants t WHERE t.id = $1${scopeByOwner(req, params, 't.owner_id')}`, params);
+            const message = await req.dbClient.query(
+                `SELECT cartes FROM agent_messages WHERE id = $1 AND user_id = $2 AND role = 'assistant'`, [req.body.message_id, req.userId]);
+            const relance = (message.rows[0]?.cartes ?? []).flatMap((c: any) => c.messages ?? []).find((m: any) => m.locataire_id === tenantId);
+            if (!locataire.rows.length || !relance) return res.status(404).json({ message: 'Relance introuvable.' });
+
+            await req.dbClient.query(
+                `INSERT INTO relances (tenant_id, user_id, message_id, periode, montant) VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (message_id, tenant_id) DO NOTHING`,
+                [tenantId, req.userId, req.body.message_id, relance.periode ?? null, Number(String(relance.montant).replace(/\D/g, ''))]);
+            const r = await req.dbClient.query(
+                `SELECT ${COLONNES_RELANCE} FROM relances r LEFT JOIN users u ON u.id = r.user_id
+                  WHERE r.message_id = $1 AND r.tenant_id = $2`, [req.body.message_id, tenantId]);
+            res.status(201).json({ relance: r.rows[0] });
+        } catch (error) {
+            console.error('Error saving reminder:', error);
+            res.status(500).json({ message: 'Erreur serveur' });
+        }
+    });
+
+// GET /api/locataires/:id - Détails d'un locataire
 router.get('/:id', protect, tenantGuard, async (req: any, res) => {
     const dbClient = (req as any).dbClient;
 

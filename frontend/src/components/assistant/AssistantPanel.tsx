@@ -137,7 +137,7 @@ const AssistantPanel: React.FC<Props> = ({ ouvert, isMobile, style, poignee, res
         {messages.map(m => m.role === 'user' ? <div key={m.id}>{bulleQuestion(m.contenu)}</div> : (
           <article key={m.id} className="space-y-2">
             <p className="w-fit max-w-[92%] rounded-2xl rounded-bl-md bg-base-100 border border-base-300 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-line break-words">{m.contenu}</p>
-            {m.cartes.map((c, i) => <CarteDonnees key={i} carte={c} onNavigate={onNavigate} />)}
+            {m.cartes.map((c, i) => <CarteDonnees key={i} carte={c} messageId={m.id} onNavigate={onNavigate} />)}
             <div className="flex items-center gap-1 text-xs text-base-content/70">
               <time dateTime={m.created_at} className="mr-1">{heure(m.created_at)}</time>
               {m.statut !== 'erreur' && ([[1, ThumbsUp, 'Réponse utile'], [-1, ThumbsDown, 'Réponse pas utile']] as const).map(([avis, Icone, label]) => (
