@@ -9,6 +9,7 @@ import CarteDonnees from './CarteDonnees';
 
 const EXEMPLES = [
   "Qui n'a pas encore payé son loyer ce mois-ci ?",
+  'Prépare une relance pour les locataires en retard',
   'Combien avons-nous encaissé ce mois-ci ?',
   'Quels baux se terminent bientôt ?',
   'Quels lots sont libres ?',
@@ -121,7 +122,7 @@ const AssistantPanel: React.FC<Props> = ({ ouvert, isMobile, style, poignee, res
           <div className="space-y-4">
             <div className="space-y-1">
               <p className="font-semibold">Posez une question sur votre portefeuille.</p>
-              <p className="text-sm text-base-content/70">Loyers, retards, baux, lots libres, interventions. L'assistant consulte vos données, il ne modifie rien.</p>
+              <p className="text-sm text-base-content/70">Loyers, retards, baux, lots libres, interventions. L'assistant consulte vos données et prépare vos relances. Il ne modifie rien et n'envoie rien.</p>
             </div>
             <ul className="space-y-2">
               {EXEMPLES.map(q => (

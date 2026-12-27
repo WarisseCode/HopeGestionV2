@@ -4,6 +4,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import type { Carte, LigneCarte } from '../../api/agentApi';
+import Relances from './Relances';
 
 const TONS = { alerte: 'text-error', ok: 'text-success', neutre: 'text-base-content' } as const;
 const VISIBLES = 5;
@@ -41,6 +42,7 @@ const CarteDonnees: React.FC<{ carte: Carte; onNavigate: () => void }> = ({ cart
           ))}
         </dl>
       )}
+      {!!carte.messages?.length && <Relances messages={carte.messages} prepareLe={carte.prepare_le} onNavigate={onNavigate} />}
       {lignes.length > 0 && (
         <div className="divide-y divide-base-200 border-t border-base-200">
           {lignes.map((l, i) => <Ligne key={i} ligne={l} onNavigate={onNavigate} />)}

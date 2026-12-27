@@ -2673,3 +2673,17 @@ Mis à jour automatiquement après chaque tâche.
   - Conversation gardée dans l'onglet seulement (`sessionStorage`), avec les identifiants des biens : les fiches sont relues dans la liste à jour. L'ancien historique, qui contenait des biens fictifs, est effacé.
   - Retirés car trompeurs : pastille « 1 », « En ligne », « Propulsé par Hope AI », rappel « dans les 15 minutes ».
 - **Problèmes rencontrés** : le projet n'a pas d'outil de tests automatiques côté interface : 40 phrases types et le parcours complet ont été vérifiés par des scripts hors dépôt, avec RLS activée, en 1366, 390 et 320 px. Une faute de frappe d'une lettre est tolérée sur les mots longs, pas davantage.
+
+### T-156 : Assistant : relances d'impayés prêtes à envoyer
+- **Date** : 2026-12-27
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Étape 2 du plan de l'assistant. « Prépare une relance pour les locataires en retard » affiche un message par locataire, avec le montant exact. Le gestionnaire relit, corrige, puis l'ouvre dans son WhatsApp ou le copie. L'assistant n'envoie rien.
+- **Fichiers touchés** : `backend/services/agent/outils.ts`, `agent.ts`, `gateway.ts`, `backend/scripts/agentEval.ts`, `backend/tests/services/agent.test.ts`, `agent.gateway.test.ts`, `frontend/src/components/assistant/Relances.tsx` (nouveau), `CarteDonnees.tsx`, `AssistantPanel.tsx`, `frontend/src/api/agentApi.ts`
+- **Décisions & justifications** :
+  - Le texte est écrit par le code, pas par le modèle : nom, numéro et message ne sortent pas de HopeGestion, et le montant suit la même règle que le tableau de bord.
+  - Un seul message par locataire, même avec plusieurs logements en retard.
+  - Le bouton WhatsApp n'apparaît qu'une fois le message déplié. Il est retiré dès le lendemain : la conversation est conservée, et le locataire a pu payer entre-temps.
+  - Une réponse qui affirme qu'un message « a été envoyé » est refusée par le contrôle automatique.
+  - L'écran indique « Ouvert dans WhatsApp », jamais « envoyé » : WhatsApp ne le confirme pas. Cette mention n'est pas enregistrée.
+- **Problèmes rencontrés** : le modèle envoie parfois `null` pour un paramètre facultatif, et Groq rejette alors la demande (erreur 400, « momentanément indisponible »). Le défaut touchait tous les outils : `null` est désormais accepté, et un outil mal rempli donne lieu à une nouvelle tentative. L'assistant distingue aussi le nombre de loyers et le nombre de locataires en retard.

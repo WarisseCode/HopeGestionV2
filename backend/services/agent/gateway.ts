@@ -122,7 +122,9 @@ export const appelerModele: AppelModele = async (messages, outils, delaiMs) => {
             };
         }
 
-        const passager = rep.status === 429 || rep.status >= 500;
+        // tool_use_failed : le modèle a mal rempli un outil. Ce n'est pas notre demande qui est
+        // fausse, et un second tirage réussit en général.
+        const passager = rep.status === 429 || rep.status >= 500 || rep.data?.error?.code === 'tool_use_failed';
         if (passager && essai < 3) {
             const demande = Number(rep.headers?.['retry-after']) * 1000;
             const attente = Number.isFinite(demande) && demande > 0 ? demande : 1500 * essai;
