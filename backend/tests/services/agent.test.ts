@@ -6,7 +6,7 @@
  */
 import { Annuaire } from '../../services/agent/masquage';
 import { Preuves } from '../../services/agent/verificateur';
-import { ErreurApi, loyersDuMois } from '../../services/agent/outils';
+import { definitions, ErreurApi, loyersDuMois } from '../../services/agent/outils';
 import { AppelModele, ErreurModele, MessageModele } from '../../services/agent/gateway';
 import { repondre, sansMotCode } from '../../services/agent/agent';
 
@@ -107,6 +107,67 @@ describe('Loyers du mois', () => {
     it('ignore les baux terminés, les ventes, et les baux échelonnés sans échéance ce mois-ci', async () => {
         const d = donnees({ '/locations': { locations: [bail(1, 12, 'A', 'B', { statut: 'resilie' }), bail(2, 15, 'A', 'B', { type_contrat: 'vente' }), bail(3, 18, 'A', 'B', { type_paiement: 'echelonne' })] } });
         expect(await calculer(d)).toEqual([]);
+    });
+});
+
+describe("Relances d'impayés", () => {
+    const avecTel = (o: Record<string, any> = {}) => {
+        const d = donnees({ '/auth/profile': { user: { nom: 'Agence', prenom: 'Test' } }, ...o });
+        d['/locataires'].locataires[1].telephone_principal = '97 12 34 56';
+        return d;
+    };
+    const preparer = async (d: Record<string, any>, args: object = {}) => {
+        const m = modele(['preparer_relances', args], 'La relance est prête à relire.');
+        const r = await poser('Prépare les relances', m, d);
+        return { r, m, vu: JSON.parse(m.recus.at(-1)!.at(-1)!.content) };
+    };
+
+    it('un message par locataire en retard, montant exact, numéro normalisé, rien de nominatif envoyé', async () => {
+        const { r, m, vu } = await preparer(avecTel());
+        expect(r.statut).toBe('ok');
+        expect(r.cartes[0]!.messages).toHaveLength(1); // Koffi AGBODJAN a payé, Aïcha n'est pas encore à l'échéance
+        const msg = r.cartes[0]!.messages![0]!;
+        expect(msg).toMatchObject({ nom: 'Koffi DOSSOU', montant: '85 000 FCFA', telephone: '+2290197123456', detail: 'A2 · 18 jours de retard' });
+        expect(msg.texte).toContain('Bonjour Koffi DOSSOU,');
+        expect(msg.texte).toContain('loyer de décembre 2026, charges comprises,');
+        expect(msg.texte).toContain('- A2 : 85 000 FCFA, échéance du 05/12/2026');
+        expect(msg.texte.endsWith('Cordialement,\nAgence Test')).toBe(true);
+        expect(vu).toMatchObject({ messages_prepares: 1, total_a_reclamer: '85 000 FCFA', sans_numero_valide: 0 });
+        expect(JSON.stringify(m.recus)).not.toMatch(/dossou|koffi|97 ?12|Agence Test/i);
+    });
+    it('deux logements en retard : un seul message, avec le total et ce qui est déjà reçu', async () => {
+        const { r } = await preparer(avecTel({
+            '/locations': { locations: [bail(2, 15, 'DOSSOU', 'Koffi'), bail(4, 15, 'DOSSOU', 'Koffi', { jour_echeance: 10 })] },
+            '/finances?start_date=2026-12-01&end_date=2026-12-31&statut=valide': { payments: [{ lease_id: 4, amount: '40000', type: 'loyer', schedule_id: null }] },
+        }));
+        expect(r.cartes[0]!.messages).toHaveLength(1);
+        expect(r.cartes[0]!.messages![0]!.texte).toContain('- A4 : 45 000 FCFA, échéance du 10/12/2026 (40 000 FCFA déjà reçus sur 85 000 FCFA)\nTotal : 130 000 FCFA');
+    });
+    it('paramètres facultatifs à null : acceptés, comme absents', async () => {
+        expect((await preparer(avecTel(), { mois: null, annee: null, locataires: null, proprietaire: null })).vu.messages_prepares).toBe(1);
+        for (const { parametres: p } of definitions as any[]) for (const [nom, v] of Object.entries<any>(p.properties)) {
+            if (!p.required.includes(nom)) { expect(v.type).toContain('null'); if (v.enum) expect(v.enum).toContain(null); }
+        }
+    });
+    it('locataire demandé mais pas en retard : aucun message, et le modèle le sait', async () => {
+        const { r, vu } = await preparer(avecTel(), { locataires: ['LOC_18'] });
+        expect(r.cartes).toEqual([]);
+        expect(vu).toMatchObject({ messages_prepares: 0, sans_retard: ['LOC_18'] });
+    });
+    it('numéro et profil indisponibles : le message existe quand même', async () => {
+        const { r, vu } = await preparer(donnees());
+        expect(r.cartes[0]!.messages![0]!).toMatchObject({ telephone: null });
+        expect(r.cartes[0]!.messages![0]!.texte.endsWith('Cordialement,')).toBe(true);
+        expect(vu.sans_numero_valide).toBe(1);
+    });
+    it.each(["J'ai envoyé la relance.", 'Le message a été envoyé.', 'Les messages sont envoyés.'])('« %s » : refusé, rien ne part', async faux => {
+        const m = modele(['preparer_relances', {}], faux, 'Le message est prêt à relire.');
+        expect((await poser('Relance les retards', m, avecTel())).texte).toBe('Le message est prêt à relire.');
+    });
+    it.each(["Rien n'est envoyé.", "Le message n'a pas été envoyé.", 'Il est prêt à être envoyé.'])('« %s » : accepté', async juste => {
+        const m = modele(['preparer_relances', {}], juste);
+        expect((await poser('Relance les retards', m, avecTel())).texte).toBe(juste);
+        expect(m.recus).toHaveLength(2);
     });
 });
 

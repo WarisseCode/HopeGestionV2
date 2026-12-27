@@ -28,6 +28,13 @@ it('réessaie quand le fournisseur est saturé', async () => {
     post.mockResolvedValueOnce({ status: 429, headers: { 'retry-after': '0.01' }, data: {} }).mockResolvedValueOnce(ok({ content: 'Bonjour' }));
     expect((await appelerModele([], [], 5000)).texte).toBe('Bonjour');
 });
+it('réessaie quand le modèle a mal rempli un outil, mais pas sur une autre erreur 400', async () => {
+    post.mockResolvedValueOnce({ status: 400, headers: { 'retry-after': '0.01' }, data: { error: { code: 'tool_use_failed' } } }).mockResolvedValueOnce(ok({ content: 'Bonjour' }));
+    expect((await appelerModele([], [], 5000)).texte).toBe('Bonjour');
+    post.mockReset().mockResolvedValue({ status: 400, headers: {}, data: {} });
+    await expect(appelerModele([], [], 5000)).rejects.toThrow('400');
+    expect(post).toHaveBeenCalledTimes(1);
+});
 it('clé refusée : une seule tentative, et la clé absente du message', async () => {
     post.mockResolvedValue({ status: 401, headers: {}, data: { message: 'cle-secrete' } });
     const e = await appelerModele([], [], 5000).catch(x => x);

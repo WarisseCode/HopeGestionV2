@@ -1,4 +1,4 @@
-// Outils de l'agent : lecture seule. Le modèle choisit l'outil, le code fait le travail.
+// Outils de l'agent : lecture seule (une relance est un texte affiché, jamais envoyé). Le modèle choisit l'outil, le code fait le travail.
 //
 // Chaque outil appelle les routes existantes de l'API AVEC LE JETON DE L'UTILISATEUR : droits
 // (permission_matrix) et cloisonnement par propriétaire (tenantGuard) sont donc ceux des écrans.
@@ -7,9 +7,17 @@
 //  - `carte`   : ce que voit l'utilisateur, avec les vrais noms, sans passer par le modèle.
 import { Annuaire, Entree } from './masquage';
 import type { DefinitionOutil } from './gateway';
+import { normaliserTelephone } from '../../utils/reservationPublique';
 
 export interface LigneCarte { titre: string; detail?: string; valeur?: string; ton?: 'alerte' | 'ok' | 'neutre'; lien?: string }
-export interface Carte { titre: string; resume?: { label: string; valeur: string }[]; lignes: LigneCarte[]; autres?: number; lien?: string }
+/** Relance prête à relire. `telephone` au format international, null s'il est absent ou inutilisable. */
+export interface MessageRelance { locataire_id: number; nom: string; detail: string; montant: string; telephone: string | null; texte: string }
+export interface Carte {
+    titre: string; resume?: { label: string; valeur: string }[]; lignes: LigneCarte[]; autres?: number; lien?: string;
+    messages?: MessageRelance[];
+    /** Les cartes restent dans l'historique : l'écran bloque l'envoi d'une relance d'un autre jour. */
+    prepare_le?: string;
+}
 export interface ResultatOutil { donnees: Record<string, unknown>; carte?: Carte }
 
 export interface Contexte {
@@ -65,7 +73,15 @@ const PARAMS_PERIODE = {
     mois: { type: 'integer', description: 'Mois de 1 à 12. Absent = mois en cours.' },
     annee: { type: 'integer', description: 'Année sur 4 chiffres. Absente = année en cours.' },
 };
-const schema = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: 'object', properties, required });
+/**
+ * Un paramètre facultatif accepte aussi `null` : le modèle l'envoie parfois au lieu de l'omettre, et
+ * le fournisseur (Groq) refuse alors toute la demande (400) avant qu'elle nous revienne.
+ */
+const schema = (properties: Record<string, any> = {}, required: string[] = []) => ({
+    type: 'object', required,
+    properties: Object.fromEntries(Object.entries(properties).map(([nom, p]) => [nom, required.includes(nom) ? p
+        : { ...p, type: [p.type, 'null'], ...(p.enum ? { enum: [...p.enum, null] } : {}) }])),
+});
 
 // ── Situation des loyers d'un mois ────────────────────────────────────────────
 
@@ -119,6 +135,32 @@ const nomLoc = (ctx: Contexte, bail: any) =>
 const lotDe = (ctx: Contexte, bail: any) => ctx.annuaire.masquer(String(bail.ref_lot ?? ''));
 const total = (l: LoyerBail[], cle: 'attendu' | 'paye' | 'reste') => l.reduce((s, x) => s + x[cle], 0);
 
+// ── Relances d'impayés ────────────────────────────────────────────────────────
+
+const MAX_RELANCES = 50;
+
+/**
+ * Texte d'une relance, écrit par le code et non par le modèle : le nom, le numéro et le montant
+ * ne sortent donc pas de HopeGestion, et le montant est celui des écrans.
+ */
+export function texteRelance(nom: string, mois: string, loyers: LoyerBail[], signature: string): string {
+    const logement = (b: any) => [b.ref_lot, b.immeuble_nom].filter(Boolean).join(', ');
+    const lignes = loyers.map(l => {
+        const lieu = logement(l.bail);
+        return `- ${lieu ? `${lieu} : ` : ''}${fcfa(l.reste)}, échéance du ${dateFr(l.echeance)}${l.paye > 0 ? ` (${fcfa(l.paye)} déjà reçus sur ${fcfa(l.attendu)})` : ''}`;
+    });
+    // Le montant réclamé comprend les charges : le dire évite « mon loyer n'est pas de ce montant ».
+    const charges = loyers.some(l => nombre(l.bail.charges_mensuelles) > 0) ? ', charges comprises,' : '';
+    return [
+        `Bonjour ${nom},`, '',
+        `Sauf erreur de notre part, votre loyer de ${mois}${charges} n'est pas entièrement réglé. Il reste à payer :`,
+        ...lignes,
+        ...(loyers.length > 1 ? [`Total : ${fcfa(total(loyers, 'reste'))}`] : []), '',
+        'Merci de régler ce montant dès que possible. Si vous avez déjà payé, envoyez-nous la preuve de paiement.', '',
+        'Cordialement,', ...(signature ? [signature] : []),
+    ].join('\n');
+}
+
 // ── Catalogue ─────────────────────────────────────────────────────────────────
 
 const OUTILS: Outil[] = [
@@ -145,8 +187,9 @@ const OUTILS: Outil[] = [
                     periode: p.nom, portee: 'baux en cours uniquement', proprietaire: prop?.code,
                     baux_en_cours: tout.length, total_attendu: fcfa(total(tout, 'attendu')),
                     total_encaisse: fcfa(total(tout, 'paye')), total_reste: fcfa(total(tout, 'reste')),
-                    nombre_en_retard: retard.length, total_en_retard: fcfa(total(retard, 'reste')),
-                    liste: titres[filtre], nombre_dans_liste: liste.length, total_reste_dans_liste: fcfa(total(liste, 'reste')),
+                    // Un locataire peut avoir deux logements : loyers et personnes ne se comptent pas pareil.
+                    loyers_en_retard: retard.length, locataires_en_retard: new Set(retard.map(l => l.bail.tenant_id)).size, total_en_retard: fcfa(total(retard, 'reste')),
+                    liste: titres[filtre], loyers_dans_liste: liste.length, locataires_dans_liste: new Set(liste.map(l => l.bail.tenant_id)).size, total_reste_dans_liste: fcfa(total(liste, 'reste')),
                     locataires: liste.slice(0, MAX_LIGNES).map(l => ({
                         locataire: `LOC_${l.bail.tenant_id}`, lot: lotDe(ctx, l.bail), attendu: fcfa(l.attendu), paye: fcfa(l.paye),
                         reste: fcfa(l.reste), echeance: dateFr(l.echeance), etat: l.etat,
@@ -168,6 +211,73 @@ const OUTILS: Outil[] = [
                     })),
                     autres: Math.max(0, liste.length - MAX_LIGNES), lien: '/dashboard/finances',
                 },
+            };
+        },
+    },
+    {
+        nom: 'preparer_relances',
+        description: "Prépare les messages de relance (rappel de loyer impayé) des locataires en retard. À utiliser dès que l'utilisateur veut relancer, rappeler ou écrire à un locataire pour un impayé. Les messages s'affichent à l'écran, prêts à relire : ne les rédige pas toi-même. Rien n'est envoyé.",
+        parametres: schema({
+            ...PARAMS_PERIODE,
+            locataires: { type: 'array', items: { type: 'string' }, description: 'Codes LOC_… des locataires à relancer. Absent = tous ceux qui sont en retard.' },
+            proprietaire: { type: 'string', description: 'Code PROP_… pour se limiter à un propriétaire.' },
+        }),
+        async executer(ctx, args) {
+            const p = periode(ctx, args);
+            const prop = args.proprietaire ? trouver(ctx, args.proprietaire, 'PROP') : null;
+            const demandes = args.locataires == null ? [] : [args.locataires].flat().map(c => trouver(ctx, c, 'LOC'));
+            const voulus = new Set(demandes.map(e => e.id));
+            const [tout, { locataires }, profil] = await Promise.all([
+                loyersDuMois(ctx, p), ctx.api('/locataires'),
+                // Le nom ne sert qu'à signer : sans lui, le gestionnaire complète le message.
+                ctx.api('/auth/profile').catch(() => null),
+            ]);
+            // L'API coupe le nom du compte au premier espace : on le recolle (« Agence » + « du Lac »).
+            const signature = [profil?.user?.nom, profil?.user?.prenom].filter(Boolean).join(' ');
+            const telephones = new Map<number, unknown>(locataires.map((t: any) => [t.id, t.telephone_principal]));
+
+            // Un message par locataire, même s'il a plusieurs logements en retard.
+            const parLocataire = new Map<number, LoyerBail[]>();
+            for (const l of tout) {
+                if (l.etat !== 'en retard' || (prop && l.bail.owner_id !== prop.id) || (voulus.size && !voulus.has(l.bail.tenant_id))) continue;
+                parLocataire.set(l.bail.tenant_id, [...(parLocataire.get(l.bail.tenant_id) ?? []), l]);
+            }
+            const groupes = [...parLocataire].map(([id, loyers]) => ({ id, loyers, reste: total(loyers, 'reste'), telephone: normaliserTelephone(telephones.get(id)) }))
+                .sort((a, b) => b.reste - a.reste);
+            const vus = groupes.slice(0, MAX_RELANCES);
+            const somme = fcfa(groupes.reduce((s, g) => s + g.reste, 0));
+            const retard = (loyers: LoyerBail[]) => Math.max(...loyers.map(l => joursEntre(l.echeance, ctx.maintenant)));
+            return {
+                donnees: {
+                    periode: p.nom, messages_prepares: vus.length, total_a_reclamer: somme,
+                    sans_numero_valide: vus.filter(g => !g.telephone).length,
+                    a_dire: vus.length
+                        ? `Les messages sont affichés juste en dessous, à relire. Rien n'est envoyé.${vus.some(g => g.telephone) ? " L'utilisateur ouvre lui-même chaque message dans WhatsApp." : ''}${vus.some(g => !g.telephone) ? " Sans numéro valide, WhatsApp est impossible : il faut corriger la fiche du locataire ou copier le message." : ''}`
+                        : "Aucun message : pas de loyer en retard pour cette demande sur cette période.",
+                    locataires: vus.slice(0, MAX_LIGNES).map(g => ({
+                        locataire: `LOC_${g.id}`, reste: fcfa(g.reste), jours_de_retard: retard(g.loyers), numero: g.telephone ? 'valide' : 'absent ou invalide',
+                    })),
+                    // Demandé mais pas en retard : dire pourquoi, plutôt que l'oublier en silence.
+                    ...(voulus.size ? { sans_retard: demandes.filter(e => !parLocataire.has(e.id)).map(e => e.code) } : {}),
+                    non_affiches: groupes.length - vus.length,
+                },
+                ...(vus.length ? {
+                    carte: {
+                        // Le nom distingue deux relances demandées à la suite (les cartes de même titre sont fusionnées).
+                        titre: vus.length === 1 ? `Relance · ${nomLoc(ctx, vus[0]!.loyers[0]!.bail)} · ${p.nom}` : `Relances à envoyer · ${p.nom}`,
+                        resume: [{ label: 'Messages', valeur: String(vus.length) }, { label: 'Total à réclamer', valeur: somme }],
+                        lignes: [], autres: groupes.length - vus.length, prepare_le: ctx.maintenant.toISOString(),
+                        messages: vus.map(g => {
+                            const nom = nomLoc(ctx, g.loyers[0]!.bail);
+                            const jours = retard(g.loyers);
+                            return {
+                                locataire_id: g.id, nom, montant: fcfa(g.reste), telephone: g.telephone,
+                                detail: `${g.loyers.map(l => l.bail.ref_lot ?? 'Lot').join(', ')} · ${jours} jour${jours > 1 ? 's' : ''} de retard`,
+                                texte: texteRelance(nom, p.nom, g.loyers, signature),
+                            };
+                        }),
+                    },
+                } : {}),
             };
         },
     },
@@ -396,7 +506,8 @@ export async function executerOutil(ctx: Contexte, nom: string, argumentsJson: s
     try {
         const args = JSON.parse(argumentsJson || '{}');
         if (typeof args !== 'object' || args === null || Array.isArray(args)) throw new ErreurArgument('Paramètres invalides.');
-        return await outil.executer(ctx, args);
+        // null = paramètre absent (voir `schema`) : retiré ici, pour qu'aucun outil n'ait à y penser.
+        return await outil.executer(ctx, Object.fromEntries(Object.entries(args).filter(([, v]) => v !== null)));
     } catch (e) {
         if (e instanceof ErreurArgument) return { donnees: { erreur: e.message } };
         if (e instanceof SyntaxError) return { donnees: { erreur: 'Paramètres illisibles : envoie un objet JSON.' } };

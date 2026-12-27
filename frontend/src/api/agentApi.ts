@@ -2,7 +2,12 @@ import { API_URL } from '../config';
 import { apiCall } from '../utils/apiUtils';
 
 export interface LigneCarte { titre: string; detail?: string; valeur?: string; ton?: 'alerte' | 'ok' | 'neutre'; lien?: string }
-export interface Carte { titre: string; resume?: { label: string; valeur: string }[]; lignes: LigneCarte[]; autres?: number; lien?: string }
+export interface MessageRelance { locataire_id: number; nom: string; detail: string; montant: string; telephone: string | null; texte: string }
+export interface Carte {
+  titre: string; resume?: { label: string; valeur: string }[]; lignes: LigneCarte[]; autres?: number; lien?: string;
+  /** Relances d'impayés à relire (outil preparer_relances) et moment de leur préparation. */
+  messages?: MessageRelance[]; prepare_le?: string;
+}
 export interface MessageAgent {
   id: number;
   role: 'user' | 'assistant';
