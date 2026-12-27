@@ -1,7 +1,7 @@
 // Recherche de la page « Biens disponibles » (T-153)
 
 /** Minuscules, sans accents : « Résidence » et « residence » se valent. */
-const simplifier = (texte: string) =>
+export const simplifier = (texte: string) =>
   texte.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 const MOTS_VIDES = new Set(['a', 'au', 'aux', 'avec', 'd', 'dans', 'de', 'des', 'du', 'en', 'et', 'l', 'la', 'le', 'les', 'pour', 'sur', 'un', 'une']);

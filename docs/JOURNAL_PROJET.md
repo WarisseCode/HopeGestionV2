@@ -2659,3 +2659,17 @@ Mis à jour automatiquement après chaque tâche.
 - **Fichiers touchés** : `backend/routes/publicRoutes.ts`, `backend/utils/bienPublic.ts` (nouveau), `backend/tests/routes/public.partage.test.ts` (nouveau), `frontend/src/pages/public/BienPublicPage.tsx` (nouveau), `frontend/src/pages/public/BiensPublicsPage.tsx`, `frontend/src/pages/public/PublicReservation.tsx`, `frontend/src/components/public/FicheBien.tsx` (nouveau), `CarteBiens.tsx` (nouveau), `ContactAgence.tsx`, `PropertyCarousel.tsx`, `PublicNavbar.tsx`, `frontend/src/utils/biensPublics.ts` (nouveau), `frontend/src/layout/PublicLayout.tsx`, `frontend/src/App.tsx`
 - **Décisions & justifications** : WhatsApp n'exécute pas le JavaScript du site : le lien partagé est servi par `GET /api/public/bien/:id`, qui donne les informations d'aperçu puis redirige le visiteur ; placé sous `/api`, il ne demande aucun changement de nginx. La fenêtre et la page utilisent les mêmes composants. La carte (Leaflet, déjà installé, fond OpenStreetMap) n'est chargée qu'à l'ouverture. Une caution à 0 est traitée comme non renseignée, et l'avance par défaut d'un immeuble entier n'est pas annoncée car son formulaire ne la montre pas au gestionnaire.
 - **Problèmes rencontrés** : `overflow-x: hidden` sur la mise en page publique bloquait la barre Réserver / Contacter collée en bas : remplacé par `clip` là où il est pris en charge. Images de carte et aperçu WhatsApp réel non vérifiables hors production.
+
+### T-155 : Chatbot de l'accueil branché sur les vrais biens
+- **Date** : 2026-12-27
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Le chatbot des visiteurs affichait des biens inventés et un formulaire de contact qui n'envoyait rien. Il cherche maintenant dans les biens publiés (type, ville, quartier, budget, chambres, équipements), rappelle les critères compris et permet d'ouvrir la fiche, de réserver ou de contacter l'agence. Sans résultat, il propose les critères à élargir, avec le nombre de biens obtenus.
+- **Fichiers touchés** : `frontend/src/utils/chatbotBiens.ts` (nouveau), `frontend/src/components/ChatBot.tsx`, `frontend/src/utils/rechercheBiens.ts`, `frontend/src/components/public/PropertyCarousel.tsx`, `frontend/src/data/mockProperties.ts` (supprimé)
+- **Décisions & justifications** :
+  - Règles et non IA : gratuit, immédiat, et le texte du visiteur reste dans son navigateur. Outil séparé de l'assistant des gestionnaires.
+  - Aucun changement côté serveur : le chatbot réutilise la liste publique, la page du bien, la réservation et la fenêtre « Contacter l'agence ».
+  - Un message court précise la recherche en cours ; un message avec type et lieu en commence une nouvelle, sinon l'ancien budget cacherait des biens.
+  - Conversation gardée dans l'onglet seulement (`sessionStorage`), avec les identifiants des biens : les fiches sont relues dans la liste à jour. L'ancien historique, qui contenait des biens fictifs, est effacé.
+  - Retirés car trompeurs : pastille « 1 », « En ligne », « Propulsé par Hope AI », rappel « dans les 15 minutes ».
+- **Problèmes rencontrés** : le projet n'a pas d'outil de tests automatiques côté interface : 40 phrases types et le parcours complet ont été vérifiés par des scripts hors dépôt, avec RLS activée, en 1366, 390 et 320 px. Une faute de frappe d'une lettre est tolérée sur les mots longs, pas davantage.
