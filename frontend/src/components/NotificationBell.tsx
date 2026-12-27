@@ -116,7 +116,8 @@ const NotificationBell: React.FC = () => {
 
   return (
     <div className="relative" ref={dropdownRef}>
-      <button 
+      <button
+        aria-label="Notifications" 
         onClick={() => setIsOpen(!isOpen)}
         className="btn btn-ghost btn-circle relative"
       >
@@ -181,7 +182,7 @@ const NotificationBell: React.FC = () => {
                               onClick={() => { if (!notification.is_read) markAsRead(notification.id); setIsOpen(false); }}
                               className="inline-block mt-1.5 py-1 text-xs font-semibold text-primary hover:underline"
                             >
-                              Voir la demande
+                              {notification.link.includes('/reservations') ? 'Voir la demande' : 'Voir le détail'}
                             </Link>
                           )}
                           <p className="text-[10px] text-base-content/50 mt-2">

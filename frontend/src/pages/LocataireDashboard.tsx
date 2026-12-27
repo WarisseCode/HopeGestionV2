@@ -8,7 +8,6 @@ import {
   Calendar,
   CheckCircle2,
   AlertCircle,
-  CreditCard,
   Download,
   Phone,
   MessageSquare
@@ -24,6 +23,8 @@ import {
 } from '../components/dashboard';
 import type { Activity } from '../components/dashboard/ActivityFeed';
 import type { UpcomingEvent } from '../components/dashboard/UpcomingEvents';
+import { dateEcheance } from '../utils/relances';
+import BandeauLoyer, { type Echeance } from '../components/dashboard/BandeauLoyer';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import toast from 'react-hot-toast';
@@ -85,11 +86,6 @@ const LocataireDashboard: React.FC = () => {
     visible: { y: 0, opacity: 1 }
   };
 
-  // Mes événements à venir
-  const upcomingEvents: UpcomingEvent[] = [
-    { id: 1, type: 'rent', title: 'Prochain loyer', description: 'Loyer à venir', date: '05 du mois', daysUntil: 8 },
-  ];
-
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('fr-FR').format(amount) + ' FCFA';
   };
@@ -102,11 +98,13 @@ const LocataireDashboard: React.FC = () => {
   const nomLogement = (stats as any)?.nomLogement || 'Aucun logement';
   const loyerMensuel = (stats as any)?.loyerMensuel || 0;
   const statutContrat = (stats as any)?.statutContrat || 'inactif';
-  // Calculate days until next payment
-  const nextPaymentDate = (stats as any)?.prochainPaiement ? new Date((stats as any).prochainPaiement) : new Date();
-  const diffTime = nextPaymentDate.getTime() - new Date().getTime();
-  const joursAvantEcheance = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
+  // Loyers restant à payer, calculés par le serveur ; le plus urgent d'abord.
+  const echeances: Echeance[] = (stats as any)?.echeances || [];
+  const prochaine = echeances[0];
+  const upcomingEvents: UpcomingEvent[] = echeances.map((e, i) => ({
+    id: i, type: 'rent', title: e.jours < 0 ? 'Loyer en retard' : 'Prochain loyer', description: e.logement,
+    date: dateEcheance(e.echeance).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), daysUntil: e.jours,
+  }));
 
   const recentPayments = (stats as any)?.recentPayments || [];
 
@@ -138,36 +136,8 @@ const LocataireDashboard: React.FC = () => {
       </motion.div>
 
 
-      {/* Next Payment Alert Banner */}
       <motion.div variants={itemVariants}>
-        <div className={`rounded-2xl p-5 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
-          joursAvantEcheance <= 5 ? 'bg-gradient-to-r from-orange-500 to-red-500 text-white' : 'bg-gradient-to-r from-primary to-primary-focus text-primary-content'
-        }`}>
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-base-100/20 flex items-center justify-center">
-              <Calendar size={24} />
-            </div>
-            <div>
-              <p className={`${joursAvantEcheance <= 5 ? 'text-white/80' : 'text-primary-content/80'} text-sm font-medium`}>Prochain paiement</p>
-              <p className="text-2xl font-bold">{formatCurrency(loyerMensuel)}</p>
-              <p className={`${joursAvantEcheance <= 5 ? 'text-white/70' : 'text-primary-content/70'} text-sm`}>
-                {joursAvantEcheance < 0
-                  ? `En retard de ${Math.abs(joursAvantEcheance)} jour(s)`
-                  : joursAvantEcheance === 0
-                  ? "Échéance aujourd'hui"
-                  : `Échéance dans ${joursAvantEcheance} jours`}
-              </p>
-            </div>
-          </div>
-          <Button 
-            variant="ghost" 
-            className="bg-base-100 text-primary hover:bg-base-100/90 font-semibold shadow-lg"
-            onClick={() => navigate('/dashboard/mobile-money')}
-          >
-            <CreditCard size={18} className="mr-2" />
-            Payer maintenant
-          </Button>
-        </div>
+        <BandeauLoyer echeances={echeances} bailActif={statutContrat === 'actif'} />
       </motion.div>
 
       {/* KPI Grid */}
@@ -180,7 +150,6 @@ const LocataireDashboard: React.FC = () => {
           label="Loyer Mensuel" 
           value={formatCurrency(loyerMensuel)} 
           color="teal"
-          trend={{ value: joursAvantEcheance.toString(), label: `jours avant échéance`, positive: true }}
         />
         <KPICard 
           icon={FileText} 
@@ -192,9 +161,11 @@ const LocataireDashboard: React.FC = () => {
         <KPICard 
           icon={Calendar} 
           label="Prochaine Échéance" 
-          value={new Date(nextPaymentDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}
+          value={prochaine ? dateEcheance(prochaine.echeance).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : 'Aucune'}
           color="teal" 
-          trend={{ value: `J-${joursAvantEcheance}`, label: "avant retard", positive: joursAvantEcheance > 5 }}
+          trend={prochaine && (prochaine.jours < 0
+            ? { value: `${-prochaine.jours} j`, label: 'de retard', positive: false }
+            : { value: `J-${prochaine.jours}`, label: 'avant échéance', positive: prochaine.jours > 5 })}
         />
          <KPICard 
           icon={AlertCircle} 
@@ -233,7 +204,7 @@ const LocataireDashboard: React.FC = () => {
                                 <p className="text-base-content/60">{(stats as any)?.dateDebut ? `Depuis le ${new Date((stats as any).dateDebut).toLocaleDateString()}` : ''}</p>
                              </div>
                              <span className={`px-3 py-1 text-sm font-bold rounded-full ${statutContrat === 'actif' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                                 {statutContrat === 'actif' ? 'En règle' : 'Inactif'}
+                                 {statutContrat === 'actif' ? 'Bail actif' : 'Inactif'}
                              </span>
                          </div>
                          
