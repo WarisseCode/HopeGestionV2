@@ -11,7 +11,7 @@ import { normaliserTelephone } from '../../utils/reservationPublique';
 
 export interface LigneCarte { titre: string; detail?: string; valeur?: string; ton?: 'alerte' | 'ok' | 'neutre'; lien?: string }
 /** Relance prête à relire. `telephone` au format international, null s'il est absent ou inutilisable. */
-export interface MessageRelance { locataire_id: number; nom: string; detail: string; montant: string; telephone: string | null; texte: string }
+export interface MessageRelance { locataire_id: number; nom: string; detail: string; montant: string; telephone: string | null; texte: string; periode?: string }
 export interface Carte {
     titre: string; resume?: { label: string; valeur: string }[]; lignes: LigneCarte[]; autres?: number; lien?: string;
     messages?: MessageRelance[];
@@ -161,6 +161,20 @@ export function texteRelance(nom: string, mois: string, loyers: LoyerBail[], sig
     ].join('\n');
 }
 
+/** Jours écoulés depuis la dernière relance de chaque locataire ; null si l'historique est illisible. */
+async function dernieresRelances(ctx: Contexte): Promise<Map<number, Date> | null> {
+    const r = await ctx.api('/locataires/relances').catch(() => null);
+    return r && new Map(r.relances.map((x: any) => [x.tenant_id, new Date(x.created_at)]));
+}
+const relanceVue = (ctx: Contexte, relances: Map<number, Date> | null, id: number): string => {
+    if (!relances) return 'historique indisponible';
+    const d = relances.get(id);
+    // Pas « jamais » : un appel ou un message écrit hors de l'assistant n'est pas connu ici.
+    if (!d) return 'aucune relance enregistrée dans HopeGestion';
+    const jours = joursEntre(d, ctx.maintenant);
+    return `${dateFr(d)} (${jours <= 0 ? "aujourd'hui" : jours === 1 ? 'hier' : `il y a ${jours} jours`})`;
+};
+
 // ── Catalogue ─────────────────────────────────────────────────────────────────
 
 const OUTILS: Outil[] = [
@@ -227,8 +241,8 @@ const OUTILS: Outil[] = [
             const prop = args.proprietaire ? trouver(ctx, args.proprietaire, 'PROP') : null;
             const demandes = args.locataires == null ? [] : [args.locataires].flat().map(c => trouver(ctx, c, 'LOC'));
             const voulus = new Set(demandes.map(e => e.id));
-            const [tout, { locataires }, profil] = await Promise.all([
-                loyersDuMois(ctx, p), ctx.api('/locataires'),
+            const [tout, { locataires }, relances, profil] = await Promise.all([
+                loyersDuMois(ctx, p), ctx.api('/locataires'), dernieresRelances(ctx),
                 // Le nom ne sert qu'à signer : sans lui, le gestionnaire complète le message.
                 ctx.api('/auth/profile').catch(() => null),
             ]);
@@ -252,10 +266,11 @@ const OUTILS: Outil[] = [
                     periode: p.nom, messages_prepares: vus.length, total_a_reclamer: somme,
                     sans_numero_valide: vus.filter(g => !g.telephone).length,
                     a_dire: vus.length
-                        ? `Les messages sont affichés juste en dessous, à relire. Rien n'est envoyé.${vus.some(g => g.telephone) ? " L'utilisateur ouvre lui-même chaque message dans WhatsApp." : ''}${vus.some(g => !g.telephone) ? " Sans numéro valide, WhatsApp est impossible : il faut corriger la fiche du locataire ou copier le message." : ''}`
+                        ? `Les messages sont affichés juste en dessous, à relire. Rien n'est envoyé.${vus.some(g => g.telephone) ? " L'utilisateur ouvre lui-même chaque message dans WhatsApp." : ''}${vus.some(g => !g.telephone) ? " Sans numéro valide, WhatsApp est impossible : il faut corriger la fiche du locataire ou copier le message." : ''}${relances?.size ? " Si derniere_relance date de moins de 7 jours, signale-le." : ''}`
                         : "Aucun message : pas de loyer en retard pour cette demande sur cette période.",
                     locataires: vus.slice(0, MAX_LIGNES).map(g => ({
                         locataire: `LOC_${g.id}`, reste: fcfa(g.reste), jours_de_retard: retard(g.loyers), numero: g.telephone ? 'valide' : 'absent ou invalide',
+                        derniere_relance: relanceVue(ctx, relances, g.id),
                     })),
                     // Demandé mais pas en retard : dire pourquoi, plutôt que l'oublier en silence.
                     ...(voulus.size ? { sans_retard: demandes.filter(e => !parLocataire.has(e.id)).map(e => e.code) } : {}),
@@ -271,7 +286,7 @@ const OUTILS: Outil[] = [
                             const nom = nomLoc(ctx, g.loyers[0]!.bail);
                             const jours = retard(g.loyers);
                             return {
-                                locataire_id: g.id, nom, montant: fcfa(g.reste), telephone: g.telephone,
+                                locataire_id: g.id, nom, montant: fcfa(g.reste), telephone: g.telephone, periode: p.nom,
                                 detail: `${g.loyers.map(l => l.bail.ref_lot ?? 'Lot').join(', ')} · ${jours} jour${jours > 1 ? 's' : ''} de retard`,
                                 texte: texteRelance(nom, p.nom, g.loyers, signature),
                             };
@@ -334,15 +349,16 @@ const OUTILS: Outil[] = [
     },
     {
         nom: 'fiche_locataire',
-        description: "Un locataire précis : ses baux, ce qu'il doit ce mois-ci et ses derniers paiements.",
+        description: "Un locataire précis : ses baux, ce qu'il doit ce mois-ci, ses derniers paiements et la date de sa dernière relance.",
         parametres: schema({ locataire: { type: 'string', description: 'Code LOC_… du locataire.' } }, ['locataire']),
         async executer(ctx, args) {
             const loc = trouver(ctx, args.locataire, 'LOC');
             const { locations } = await ctx.api('/locations');
             const baux = locations.filter((b: any) => b.tenant_id === loc.id);
-            const [paiements, situation] = await Promise.all([
+            const [paiements, situation, relances] = await Promise.all([
                 Promise.all(baux.map((b: any) => ctx.api(`/finances?lease_id=${b.id}&page=1&limit=6`))),
                 loyersDuMois(ctx, periode(ctx, {})),
+                dernieresRelances(ctx),
             ]);
             const derniers = paiements.flatMap((r: any) => r.payments)
                 .sort((a: any, b: any) => +new Date(b.payment_date) - +new Date(a.payment_date)).slice(0, 6);
@@ -350,7 +366,7 @@ const OUTILS: Outil[] = [
             const jour = (v: unknown) => { const d = lireDate(v); return d ? dateFr(d) : 'non renseignée'; };
             return {
                 donnees: {
-                    locataire: loc.code, nombre_de_baux: baux.length,
+                    locataire: loc.code, nombre_de_baux: baux.length, derniere_relance_impaye: relanceVue(ctx, relances, loc.id),
                     baux: baux.map((b: any) => ({
                         lot: lotDe(ctx, b), statut: b.statut, debut: jour(b.date_debut), fin: jour(b.date_fin),
                         loyer: fcfa(nombre(b.loyer_mensuel)), charges: fcfa(nombre(b.charges_mensuelles)),

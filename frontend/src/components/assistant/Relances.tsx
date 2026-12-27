@@ -1,19 +1,19 @@
 // Relances d'impayés préparées par l'assistant : le gestionnaire relit, corrige, puis envoie
 // lui-même depuis son WhatsApp. Le bouton n'apparaît qu'une fois le message déplié : on ne peut
 // pas envoyer un texte sans l'avoir eu sous les yeux.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ChevronDown, Copy, MessageCircle } from 'lucide-react';
+import { ChevronDown, History, MessageCircle, Copy } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { MessageRelance } from '../../api/agentApi';
+import { dernieresRelances, enregistrerRelance, type RelanceFaite } from '../../api/relancesApi';
+import { formatDateHeure } from '../../utils/relances';
 
-interface LigneProps { message: MessageRelance; perime: boolean; onNavigate: () => void }
+interface LigneProps { message: MessageRelance; perime: boolean; derniere?: RelanceFaite; onOuvrir: () => void; onNavigate: () => void }
 
-const Relance: React.FC<LigneProps> = ({ message: m, perime, onNavigate }) => {
+const Relance: React.FC<LigneProps> = ({ message: m, perime, derniere, onOuvrir, onNavigate }) => {
   const [ouvert, setOuvert] = useState(false);
   const [texte, setTexte] = useState(m.texte);
-  // « Ouvert » et non « envoyé » : WhatsApp ne nous dit pas si le message est parti.
-  const [faite, setFaite] = useState(false);
 
   const copier = async () => {
     try { await navigator.clipboard.writeText(texte); toast.success('Message copié'); }
@@ -26,7 +26,12 @@ const Relance: React.FC<LigneProps> = ({ message: m, perime, onNavigate }) => {
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-medium break-words">{m.nom}</span>
           <span className="block text-xs text-base-content/70 break-words">{m.detail}</span>
-          {faite && <span className="flex items-center gap-1 text-xs text-success"><Check size={13} aria-hidden="true" /> Ouvert dans WhatsApp</span>}
+          {derniere && (
+            <span className="flex items-start gap-1 text-xs font-medium text-base-content mt-0.5">
+              <History size={13} aria-hidden="true" className="shrink-0 mt-px" />
+              <span className="min-w-0 break-words">Dernière relance : {formatDateHeure(derniere.created_at)}{derniere.auteur && `, ${derniere.auteur}`}</span>
+            </span>
+          )}
         </span>
         <span className="text-sm font-semibold tabular-nums whitespace-nowrap text-error">{m.montant}</span>
         <ChevronDown size={16} aria-hidden="true" className={`shrink-0 transition-transform ${ouvert ? 'rotate-180' : ''}`} />
@@ -51,7 +56,7 @@ const Relance: React.FC<LigneProps> = ({ message: m, perime, onNavigate }) => {
               {m.telephone && texte.trim() && (
                 <a
                   href={`https://wa.me/${m.telephone.slice(1)}?text=${encodeURIComponent(texte)}`}
-                  target="_blank" rel="noopener noreferrer" onClick={() => setFaite(true)}
+                  target="_blank" rel="noopener noreferrer" onClick={onOuvrir}
                   className="btn btn-primary min-h-11 flex-1"
                 ><MessageCircle size={17} aria-hidden="true" /> Ouvrir dans WhatsApp</a>
               )}
@@ -64,7 +69,24 @@ const Relance: React.FC<LigneProps> = ({ message: m, perime, onNavigate }) => {
   );
 };
 
-const Relances: React.FC<{ messages: MessageRelance[]; prepareLe?: string; onNavigate: () => void }> = ({ messages, prepareLe, onNavigate }) => {
+const Relances: React.FC<{ messageId: number; messages: MessageRelance[]; prepareLe?: string; onNavigate: () => void }> = ({ messageId, messages, prepareLe, onNavigate }) => {
+  // Lu à l'affichage, pas gardé dans la carte : un collègue a pu relancer entre-temps.
+  const [faites, setFaites] = useState<Record<number, RelanceFaite>>({});
+  useEffect(() => {
+    let annule = false;
+    dernieresRelances()
+      // Un clic a pu être enregistré pendant la lecture : il est plus récent, il reste.
+      .then(r => { if (!annule) setFaites(f => ({ ...Object.fromEntries(r.relances.map(x => [x.tenant_id, x])), ...f })); })
+      .catch(() => { /* information d'appoint : la relance reste possible sans elle */ });
+    return () => { annule = true; };
+  }, []);
+
+  const noter = (id: number) => {
+    enregistrerRelance(id, messageId)
+      .then(r => setFaites(f => ({ ...f, [id]: r.relance })))
+      .catch(() => toast.error("Cette relance n'a pas pu être ajoutée à l'historique."));
+  };
+
   // La conversation est conservée : le lendemain, un locataire a pu payer et le montant être faux.
   const date = new Date(prepareLe ?? '');
   const perime = date.toDateString() !== new Date().toDateString();
@@ -76,7 +98,7 @@ const Relances: React.FC<{ messages: MessageRelance[]; prepareLe?: string; onNav
           : "Touchez un nom pour relire et corriger le message. Rien n'est envoyé sans vous."}
       </p>
       <ul className="divide-y divide-base-200 border-t border-base-200">
-        {messages.map(m => <Relance key={m.locataire_id} message={m} perime={perime} onNavigate={onNavigate} />)}
+        {messages.map(m => <Relance key={m.locataire_id} message={m} perime={perime} derniere={faites[m.locataire_id]} onOuvrir={() => noter(m.locataire_id)} onNavigate={onNavigate} />)}
       </ul>
     </div>
   );

@@ -135,6 +135,12 @@ describe("Relances d'impayés", () => {
         expect(vu).toMatchObject({ messages_prepares: 1, total_a_reclamer: '85 000 FCFA', sans_numero_valide: 0 });
         expect(JSON.stringify(m.recus)).not.toMatch(/dossou|koffi|97 ?12|Agence Test/i);
     });
+    it('dernière relance connue : signalée au modèle ; historique illisible : dit, pas « jamais »', async () => {
+        const relances = { relances: [{ tenant_id: 15, created_at: new Date(2026, 11, 21, 9).toISOString() }] };
+        expect((await preparer(avecTel({ '/locataires/relances': relances }))).vu.locataires[0].derniere_relance).toBe('21/12/2026 (il y a 2 jours)');
+        expect((await preparer(avecTel({ '/locataires/relances': { relances: [] } }))).vu.locataires[0].derniere_relance).toBe('aucune relance enregistrée dans HopeGestion');
+        expect((await preparer(avecTel())).vu.locataires[0].derniere_relance).toBe('historique indisponible');
+    });
     it('deux logements en retard : un seul message, avec le total et ce qui est déjà reçu', async () => {
         const { r } = await preparer(avecTel({
             '/locations': { locations: [bail(2, 15, 'DOSSOU', 'Koffi'), bail(4, 15, 'DOSSOU', 'Koffi', { jour_echeance: 10 })] },

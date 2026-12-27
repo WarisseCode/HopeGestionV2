@@ -25,7 +25,7 @@ const Ligne: React.FC<{ ligne: LigneCarte; onNavigate: () => void }> = ({ ligne,
     : <div className={classes}>{contenu}</div>;
 };
 
-const CarteDonnees: React.FC<{ carte: Carte; onNavigate: () => void }> = ({ carte, onNavigate }) => {
+const CarteDonnees: React.FC<{ carte: Carte; messageId: number; onNavigate: () => void }> = ({ carte, messageId, onNavigate }) => {
   const [tout, setTout] = React.useState(false);
   const lignes = tout ? carte.lignes : carte.lignes.slice(0, VISIBLES);
   const caches = carte.lignes.length - lignes.length;
@@ -42,7 +42,7 @@ const CarteDonnees: React.FC<{ carte: Carte; onNavigate: () => void }> = ({ cart
           ))}
         </dl>
       )}
-      {!!carte.messages?.length && <Relances messages={carte.messages} prepareLe={carte.prepare_le} onNavigate={onNavigate} />}
+      {!!carte.messages?.length && <Relances messageId={messageId} messages={carte.messages} prepareLe={carte.prepare_le} onNavigate={onNavigate} />}
       {lignes.length > 0 && (
         <div className="divide-y divide-base-200 border-t border-base-200">
           {lignes.map((l, i) => <Ligne key={i} ligne={l} onNavigate={onNavigate} />)}
