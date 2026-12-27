@@ -3,11 +3,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, useAnimation } from 'framer-motion';
 import { MapPin, Home, Maximize2, ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import type { PublicProperty } from '../../data/mockProperties';
 import Button from '../ui/Button';
 import { API_URL } from '../../config';
 import { apiCall } from '../../utils/apiUtils';
-import { photosDAbord } from '../../utils/biensPublics';
+import { photosDAbord, type PublicProperty } from '../../utils/biensPublics';
 import SkeletonLoader from '../ui/SkeletonLoader';
 import NoPhotoPlaceholder from '../ui/NoPhotoPlaceholder';
 
@@ -99,7 +98,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({ property, onViewDetails }) 
               <span>{property.pieces} pièce{property.pieces > 1 ? 's' : ''}</span>
             </div>
           )}
-          {property.chambres > 0 && (
+          {(property.chambres ?? 0) > 0 && (
             <div className="flex items-center gap-1">
               <Home size={14} />
               <span>{property.chambres} ch.</span>
