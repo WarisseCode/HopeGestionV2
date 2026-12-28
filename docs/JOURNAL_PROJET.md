@@ -2750,3 +2750,13 @@ Mis à jour automatiquement après chaque tâche.
 - **Problèmes rencontrés** : le modèle annonçait parfois une sélection prête alors qu'il n'y en avait aucune. Le code refuse maintenant cette phrase s'il n'existe pas de lien vers la page, et prend la bonne liste quand un locataire demandé n'est pas en retard mais doit payer bientôt.
 - **Limites** : l'assistant ne prépare plus de relance pour un mois passé précis ; les mois précédents impayés sont réclamés ensemble.
 - **Remplace / modifie** : T-156 et T-157 (relances dans la conversation), complète T-159
+
+### T-162 : Plan de l'envoi WhatsApp automatique
+- **Date** : 2026-12-28
+- **Statut** : Terminée
+- **Type** : Documentation
+- **Description** : Plan de l'étape 4 des relances : règles de WhatsApp, coût, démarches, accord des locataires, modèles de messages, découpage en étapes et décisions à prendre. Aucun code modifié.
+- **Fichiers touchés** : `docs/suivi/PLAN_WHATSAPP_AUTOMATIQUE.md`
+- **Décisions & justifications** : Proposition, à valider : Meta en direct plutôt que Twilio (moins cher), un seul numéro HopeGestion pour l'essai, envoi au clic avant l'automatique, accord du locataire obligatoire. WhatsApp interdit le recouvrement de dettes : seuls les rappels de paiement factuels passeront par ce canal.
+- **Problèmes rencontrés** : Les pages officielles (Meta, Twilio, loi béninoise) n'étaient pas accessibles directement ; les informations viennent de résultats de recherche et les points incertains sont signalés. Constat dans le code : `WhatsAppService.ts` annonce un envoi réussi quand il n'est pas configuré.
+- **Remplace / modifie** : Complète T-159 et T-161
