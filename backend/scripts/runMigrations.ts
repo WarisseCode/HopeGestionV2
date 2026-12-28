@@ -1872,6 +1872,12 @@ const MIGRATIONS: Migration[] = [
                 PRIMARY KEY (lease_id, echeance, etape)
             );
         `
+    },
+    {
+        name: '078_relances_canal',
+        // La page Relances envoie aussi des notifications : l'historique dit par quel moyen.
+        // Toutes les relances déjà enregistrées ont été ouvertes dans WhatsApp.
+        sql: `ALTER TABLE relances ADD COLUMN IF NOT EXISTS canal VARCHAR(15) NOT NULL DEFAULT 'whatsapp';`
     }
 ];
 

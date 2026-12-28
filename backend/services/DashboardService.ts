@@ -35,6 +35,10 @@ export interface LocataireStats {
     statutContrat: string;
     dateDebut?: string;
     dateFin?: string;
+    bailleur?: string | null;
+    gestionnaire?: string | null;
+    /** Total des cautions inscrites aux baux ; 0 : non renseignée. */
+    caution?: number;
     recentPayments?: Record<string, unknown>[];
     /** Loyers restant à payer, le plus urgent d'abord. jours < 0 : en retard. */
     echeances?: { lease_id: number; logement: string; echeance: string; montant: number; jours: number }[];
@@ -184,6 +188,7 @@ export class DashboardService {
                 month: new Date(p.date_paiement).toLocaleString('fr-FR', { month: 'long' })
             }));
 
+        const noms = (cle: 'bailleur' | 'gestionnaire') => [...new Set(baux.map((b: any) => b[cle]).filter(Boolean))].join(', ') || null;
         return {
             nomLogement: baux.length > 1 ? `${baux.length} Logements actifs` : `${baux[0].ref_lot} (${baux[0].nom_immeuble})`,
             loyerMensuel: baux.reduce((s: number, b: any) => s + (parseFloat(b.loyer_actuel) || 0), 0),
@@ -191,6 +196,9 @@ export class DashboardService {
             statutContrat: 'actif',
             dateDebut: baux[0].date_debut,
             dateFin: baux[0].date_fin,
+            bailleur: noms('bailleur'),
+            gestionnaire: noms('gestionnaire'),
+            caution: baux.reduce((s: number, b: any) => s + (parseFloat(b.caution) || 0), 0),
             recentPayments,
             echeances: dus.map(({ lease_id, logement, echeance, montant, jours }) => ({ lease_id, logement, echeance, montant, jours })),
         };

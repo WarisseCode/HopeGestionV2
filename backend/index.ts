@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import authRoutes from './routes/authRoutes';
 import googleAuthRoutes from './routes/googleAuthRoutes';
 import locataireRoutes from './routes/locataireRoutes'; // <--- AJOUT
+import relanceRoutes from './routes/relanceRoutes';
 import bienRoutes from './routes/bienRoutes';           // <--- AJOUT
 
 import dashboardRoutes from './routes/dashboardRoutes';
@@ -223,6 +224,7 @@ app.use('/api/cgu', cguRoutes);
 // --- Routes Protégées ---
 // Routes Locataires (Nécessite le jeton JWT)
 app.use('/api/locataires', protect, locataireRoutes); // <--- NOUVELLE LIGNE
+app.use('/api/relances', protect, relanceRoutes);
 
 // Routes Biens Immobiliers (Nécessite le jeton JWT)
 app.use('/api/biens', protect, bienRoutes); // <--- NOUVELLE LIGNE

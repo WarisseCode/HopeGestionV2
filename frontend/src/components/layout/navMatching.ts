@@ -57,6 +57,7 @@ const ROUTE_FALLBACK_KEYS: Record<string, string> = {
   '/dashboard/reservations': 'nav.reservations',
   '/dashboard/proprietaires': 'nav.proprietaires',
   '/dashboard/finances': 'nav.financesItem',
+  '/dashboard/relances': 'nav.relances',
   '/dashboard/quittances': 'nav.quittances',
   '/dashboard/mobile-money': 'nav.mobileMoney',
   '/dashboard/paiements-loyer': 'nav.payerEnLigne',
