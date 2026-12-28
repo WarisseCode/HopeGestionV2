@@ -66,3 +66,6 @@ export const loyersDuMoisSql = (filtre: string, jour = 'CURRENT_DATE'): string =
           AND ${filtre}
     ) c
 `;
+
+/** « de décembre 2026 », « d'octobre 2026 » : pour les messages lus par le locataire. */
+export const deMois = (mois: string): string => (/^[ao]/i.test(mois) ? `d'${mois}` : `de ${mois}`);

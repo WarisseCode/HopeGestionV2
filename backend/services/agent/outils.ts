@@ -7,6 +7,7 @@
 //  - `carte`   : ce que voit l'utilisateur, avec les vrais noms, sans passer par le modèle.
 import { Annuaire, Entree } from './masquage';
 import type { DefinitionOutil } from './gateway';
+import { deMois } from '../../utils/loyersDuMois';
 import { normaliserTelephone } from '../../utils/reservationPublique';
 
 export interface LigneCarte { titre: string; detail?: string; valeur?: string; ton?: 'alerte' | 'ok' | 'neutre'; lien?: string }
@@ -153,7 +154,7 @@ export function texteRelance(nom: string, mois: string, loyers: LoyerBail[], sig
     const charges = loyers.some(l => nombre(l.bail.charges_mensuelles) > 0) ? ', charges comprises,' : '';
     return [
         `Bonjour ${nom},`, '',
-        `Sauf erreur de notre part, votre loyer de ${mois}${charges} n'est pas entièrement réglé. Il reste à payer :`,
+        `Sauf erreur de notre part, votre loyer ${deMois(mois)}${charges} n'est pas entièrement réglé. Il reste à payer :`,
         ...lignes,
         ...(loyers.length > 1 ? [`Total : ${fcfa(total(loyers, 'reste'))}`] : []), '',
         'Merci de régler ce montant dès que possible. Si vous avez déjà payé, envoyez-nous la preuve de paiement.', '',

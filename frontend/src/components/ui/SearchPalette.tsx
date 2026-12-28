@@ -26,6 +26,7 @@ const staticIndex: SearchItem[] = [
   { id: 'alertes', title: 'Alertes & Notifications', url: '/dashboard/alertes', icon: <Settings size={18} />, category: 'Système' },
   { id: 'mobile-money', title: 'Mobile Money', url: '/dashboard/mobile-money', icon: <CreditCard size={18} />, category: 'Finance' },
   { id: 'quittances', title: 'Quittances', url: '/dashboard/quittances', icon: <FileText size={18} />, category: 'Outils' },
+  { id: 'relances', title: 'Relances', url: '/dashboard/relances', icon: <FileText size={18} />, category: 'Finance' },
   { id: 'calendrier', title: 'Calendrier', url: '/dashboard/calendrier', icon: <FileText size={18} />, category: 'Outils' },
   { id: 'reservations', title: 'Réservations', url: '/dashboard/reservations', icon: <FileText size={18} />, category: 'Gestion' },
   { id: 'interventions', title: 'Interventions', url: '/dashboard/interventions', icon: <Settings size={18} />, category: 'Outils' },

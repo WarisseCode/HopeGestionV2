@@ -211,7 +211,7 @@ const LocataireDashboard: React.FC = () => {
                          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-base-200">
                              <div>
                                  <p className="text-xs text-base-content/50 font-semibold uppercase">Bailleur</p>
-                                 <p className="font-medium">Hope Immobilier</p>
+                                 <p className="font-medium break-words">{(stats as any)?.bailleur || 'Non renseigné'}</p>
                              </div>
                               <div>
                                  <p className="text-xs text-base-content/50 font-semibold uppercase">Début du contrat</p>
@@ -219,7 +219,7 @@ const LocataireDashboard: React.FC = () => {
                              </div>
                               <div>
                                  <p className="text-xs text-base-content/50 font-semibold uppercase">Caution Déposée</p>
-                                 <p className="font-medium">{formatCurrency(loyerMensuel * 3)}</p>
+                                 <p className="font-medium">{(stats as any)?.caution > 0 ? formatCurrency((stats as any).caution) : 'Non renseignée'}</p>
                              </div>
                               <div>
                                  <p className="text-xs text-base-content/50 font-semibold uppercase">Gestionnaire</p>

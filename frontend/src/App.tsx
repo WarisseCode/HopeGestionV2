@@ -75,6 +75,7 @@ const Documents = lazyWithReload(() => import('./pages/Documents'));
 const CalendrierPage = lazyWithReload(() => import('./pages/CalendrierPage'));
 const Locations = lazyWithReload(() => import('./pages/Locations'));
 const LocationDetails = lazyWithReload(() => import('./pages/LocationDetails'));
+const Relances = lazyWithReload(() => import('./pages/Relances'));
 const ReservationsList = lazyWithReload(() => import('./pages/ReservationsList'));
 const InventoriesList = lazyWithReload(() => import('./pages/InventoriesList'));
 const InventoryForm = lazyWithReload(() => import('./pages/InventoryForm'));
@@ -293,6 +294,7 @@ const App: React.FC = () => {
                           <Route path="alertes" element={<RouteProtection allowedUserTypes={['gestionnaire', 'proprietaire', 'locataire']} children={<Alertes />} />} />
                           <Route path="mobile-money" element={<RouteProtection allowedUserTypes={['gestionnaire', 'proprietaire']} children={<MobileMoney />} />} />
                           <Route path="quittances" element={<RouteProtection allowedUserTypes={['gestionnaire', 'proprietaire', 'locataire']} children={<Quittances />} />} />
+                          <Route path="relances" element={<RouteProtection allowedUserTypes={['gestionnaire']} children={<Relances />} />} />
                           <Route path="corbeille" element={<RouteProtection allowedUserTypes={['gestionnaire', 'proprietaire']} children={<Corbeille />} />} />
                           <Route path="paiements-loyer" element={<RouteProtection allowedUserTypes={['locataire']} children={<TenantPayments />} />} />
                           <Route path="abonnement" element={<RouteProtection allowedUserTypes={['gestionnaire', 'proprietaire']} children={<Pricing />} />} />

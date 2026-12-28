@@ -34,7 +34,7 @@ const HistoriqueRelances: React.FC<{ locataireId: number }> = ({ locataireId }) 
               <li key={r.id} className="flex items-center gap-3 px-4 py-3">
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium">{formatDateHeure(r.created_at)}</span>
-                  <span className="block text-xs text-base-content/70 break-words">{[r.periode && `Loyer de ${r.periode}`, r.auteur && `par ${r.auteur}`].filter(Boolean).join(' · ')}</span>
+                  <span className="block text-xs text-base-content/70 break-words">{[r.periode && `Loyer ${/^[ao]/i.test(r.periode) ? "d'" : 'de '}${r.periode}`, r.canal === 'notification' ? 'notification' : 'WhatsApp', r.auteur && `par ${r.auteur}`].filter(Boolean).join(' · ')}</span>
                 </span>
                 <span className="text-sm font-semibold tabular-nums whitespace-nowrap">{Number(r.montant).toLocaleString('fr-FR')} FCFA</span>
               </li>

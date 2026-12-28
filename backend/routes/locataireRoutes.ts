@@ -161,7 +161,7 @@ router.get('/', protect, permissions.canRead('locataires'), tenantGuard, async (
 // GET /api/locataires/:id - Détail complet
 // ── Relances d'impayés (préparées par l'assistant, ouvertes dans WhatsApp) ───
 // On sait que le message a été OUVERT, jamais qu'il a été envoyé : WhatsApp ne le dit pas.
-const COLONNES_RELANCE = 'r.id, r.tenant_id, r.periode, r.montant, r.created_at, u.nom AS auteur';
+const COLONNES_RELANCE = 'r.id, r.tenant_id, r.periode, r.montant, r.canal, r.created_at, u.nom AS auteur';
 
 // GET /api/locataires/relances - Dernière relance de chaque locataire. Avant « /:id », qui la capterait.
 router.get('/relances', protect, permissions.canRead('locataires'), tenantGuard, async (req: any, res: Response) => {

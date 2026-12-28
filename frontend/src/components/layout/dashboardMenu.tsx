@@ -6,7 +6,7 @@ import {
   Building2, Users, Wallet, Settings, Bell,
   LayoutDashboard, CreditCard, FolderOpen, BarChart3, Wrench,
   Calendar, CalendarCheck, ClipboardList, ClipboardCheck, Crown, CheckSquare,
-  Home, UserCog, Receipt, UserCheck, Boxes, Trash2
+  Home, UserCog, Receipt, UserCheck, Boxes, Trash2, Send
 } from 'lucide-react';
 
 // Définition des groupes de menu
@@ -91,6 +91,7 @@ export const buildDashboardMenu = (
     const argentItems: MenuItem[] = [];
     if (perms.finance_read || isStaff) {
         argentItems.push({ icon: <Wallet size={18} />, label: t('nav.transactions'), path: '/finances' });
+        argentItems.push({ icon: <Send size={18} />, label: t('nav.relances'), path: '/relances' });
         argentItems.push({ icon: <Receipt size={18} />, label: t('nav.quittances'), path: '/quittances' });
     }
     if (perms.finance_validate || isStaff) {

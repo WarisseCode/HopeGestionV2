@@ -5,7 +5,7 @@
 // les deux côtés affichent toujours la même somme.
 import { PoolClient } from 'pg';
 import pool from '../db/database';
-import { bailEnVigueur, loyersDuMoisSql } from '../utils/loyersDuMois';
+import { bailEnVigueur, deMois, loyersDuMoisSql } from '../utils/loyersDuMois';
 import { cache, TTL } from '../utils/cache';
 
 export interface EcheanceLocataire {
@@ -22,7 +22,7 @@ const RATTRAPAGE = 2;
 
 // Compte rattaché par invitation, sinon par e-mail VÉRIFIÉ. Jamais par téléphone : le numéro saisi à
 // l'inscription n'est pas contrôlé, n'importe qui pourrait lire les loyers d'un autre.
-const COMPTE_DU_LOCATAIRE = `(u.id = t.user_id OR (t.user_id IS NULL AND u.is_verified = TRUE
+export const COMPTE_DU_LOCATAIRE = `(u.id = t.user_id OR (t.user_id IS NULL AND u.is_verified = TRUE
     AND u.role = 'locataire' AND LOWER(u.email) = LOWER(t.email)))`;
 
 /**
@@ -30,7 +30,7 @@ const COMPTE_DU_LOCATAIRE = `(u.id = t.user_id OR (t.user_id IS NULL AND u.is_ve
  * main en production) cachent tout sans lui, et un locataire ou une tâche automatique n'en a pas.
  * Réglage limité à la transaction : il ne reste pas sur la connexion pour la requête suivante.
  */
-async function avecProprietaire<T>(client: PoolClient, ownerId: number, fn: () => Promise<T>): Promise<T> {
+export async function avecProprietaire<T>(client: PoolClient, ownerId: number, fn: () => Promise<T>): Promise<T> {
     await client.query('BEGIN');
     try {
         await client.query(`SELECT set_config('app.current_owner_id', $1, true)`, [String(ownerId)]);
@@ -67,10 +67,15 @@ export async function pourChaqueBailleur<T>(client: PoolClient, userId: number, 
 
 /** Baux en vigueur du compte chez ce propriétaire. */
 export const bauxDuCompteSql = `
-    SELECT l.id, l.loyer_actuel, l.date_debut, l.date_fin, lo.ref_lot, b.nom AS nom_immeuble
+    SELECT l.id, l.loyer_actuel, l.date_debut, l.date_fin, lo.ref_lot, b.nom AS nom_immeuble,
+           COALESCE(NULLIF(TRIM(o.company_name), ''), NULLIF(CONCAT_WS(' ', o.first_name, o.name), '')) AS bailleur,
+           g.nom AS gestionnaire,
+           -- Certains écrans enregistrent un nombre de mois, d'autres un montant (même règle que l'avance).
+           CASE WHEN l.caution < 100 THEN l.caution * COALESCE(l.loyer_actuel, 0) ELSE l.caution END AS caution
       FROM leases l
       JOIN tenants t ON t.id = l.tenant_id JOIN users u ON ${COMPTE_DU_LOCATAIRE}
       JOIN lots lo ON lo.id = l.lot_id JOIN buildings b ON b.id = lo.building_id
+      LEFT JOIN owners o ON o.id = l.owner_id LEFT JOIN users g ON g.id = l.gestionnaire_id
      WHERE u.id = $1 AND l.owner_id = $2 AND t.deleted_at IS NULL AND ${bailEnVigueur('l')}
      ORDER BY l.date_debut DESC`;
 
@@ -128,7 +133,7 @@ export function texteRappel(e: Pick<EcheanceLocataire, 'echeance' | 'montant' | 
     return {
         titre: { avant: 'Loyer à payer bientôt', jour: "Loyer à payer aujourd'hui", retard: 'Loyer en retard' }[etape],
         // « Si vous avez déjà payé » : un paiement en espèces peut ne pas encore être saisi par l'agence.
-        message: `Votre loyer de ${mois} (${e.logement}) ${quand}. Reste à payer : ${montant}. Si vous avez déjà payé, ne tenez pas compte de ce message.`,
+        message: `Votre loyer ${deMois(mois)} (${e.logement}) ${quand}. Reste à payer : ${montant}. Si vous avez déjà payé, ne tenez pas compte de ce message.`,
         type: etape === 'retard' ? 'error' : 'warning',
     };
 }
