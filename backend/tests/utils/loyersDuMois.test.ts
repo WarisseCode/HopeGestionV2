@@ -6,7 +6,7 @@
 jest.mock('../../db/database', () => ({ __esModule: true, default: { query: jest.fn(), connect: jest.fn() } }));
 
 import pool from '../../db/database';
-import { bailAvecLoyer, bailEnVigueur, loyersDuMoisSql } from '../../utils/loyersDuMois';
+import { bailAvecLoyer, bailEnVigueur, loyersDuMoisSql, prefinancementRestant } from '../../utils/loyersDuMois';
 import { FinanceService } from '../../services/FinanceService';
 import { DashboardService } from '../../services/DashboardService';
 import { cache } from '../../utils/cache';
@@ -22,6 +22,18 @@ describe('Règle des loyers', () => {
         expect(sql).toContain('COALESCE(l.charges_mensuelles, 0)');
         expect(sql).toContain("LOWER(pa.type) IN ('loyer', 'charges')");
         expect(sql).toContain('AND l.owner_id = $1');
+    });
+
+    it('préfinancement : couvre les premiers mois non payés, puis plus rien', () => {
+        const restes = (avance: number, payes: number[] = []) => [0, 1, 2, 3, 4].map(rang =>
+            Math.round(prefinancementRestant({ loyer: 80000, charges: 5000, avance }, rang, payes.slice(0, rang).reduce((s, x) => s + x, 0))));
+        expect(restes(2)).toEqual([170000, 85000, 0, 0, 0]);          // 2 mois, charges comprises
+        expect(restes(160000)).toEqual(restes(2));                    // la même chose saisie en montant
+        expect(restes(2, [85000])).toEqual([170000, 170000, 85000, 0, 0]); // premier loyer réglé à part
+        expect(restes(2, [255000])[3]).toBe(0);                       // saisi aussi comme paiement : borné
+        expect(restes(0)).toEqual([0, 0, 0, 0, 0]);
+        expect(prefinancementRestant({ loyer: 0, charges: 0, avance: 3 }, 0, 0)).toBe(0);
+        expect(prefinancementRestant({ loyer: 80000, charges: 0, avance: 3 }, -1, 0)).toBe(0);
     });
 
     it('génération des échéances : même règle, propriétaires du compte seulement', async () => {

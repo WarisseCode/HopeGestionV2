@@ -7,7 +7,7 @@
 //  - `carte`   : ce que voit l'utilisateur, avec les vrais noms, sans passer par le modèle.
 import { Annuaire, Entree } from './masquage';
 import type { DefinitionOutil } from './gateway';
-import { deMois } from '../../utils/loyersDuMois';
+import { deMois, prefinancementRestant } from '../../utils/loyersDuMois';
 import { normaliserTelephone } from '../../utils/reservationPublique';
 
 export interface LigneCarte { titre: string; detail?: string; valeur?: string; ton?: 'alerte' | 'ok' | 'neutre'; lien?: string }
@@ -87,7 +87,7 @@ const schema = (properties: Record<string, any> = {}, required: string[] = []) =
 // ── Situation des loyers d'un mois ────────────────────────────────────────────
 
 export interface LoyerBail {
-    bail: any; attendu: number; paye: number; reste: number; echeance: Date;
+    bail: any; attendu: number; paye: number; /** Soldé par le préfinancement du bail. */ prefinance: number; reste: number; echeance: Date;
     etat: 'payé' | 'partiel' | 'en retard' | 'à venir';
 }
 
@@ -110,9 +110,25 @@ export async function loyersDuMois(ctx: Contexte, p: ReturnType<typeof periode>)
     const ech = parBail(echeances), libres = parBail(payments.filter((x: any) =>
         ['loyer', 'charges'].includes(String(x.type).toLowerCase()) && x.schedule_id == null));
     const aujourdhui = jourLocal(ctx.maintenant);
+    const enCours = locations.filter((b: any) => estEnCours(b) && (lireDate(b.date_debut)?.getTime() ?? 0) <= p.fin.getTime());
 
-    return locations
-        .filter((b: any) => estEnCours(b) && (lireDate(b.date_debut)?.getTime() ?? 0) <= p.fin.getTime())
+    // Préfinancement : ce qu'il en reste dépend des loyers reçus depuis l'entrée. On ne lit ces
+    // paiements que si un bail préfinancé peut encore être couvert (0 : épuisé même sans rien déduire).
+    const rang = (b: any) => { const d = lireDate(b.date_debut); return d ? (p.annee - d.getFullYear()) * 12 + p.mois - 1 - d.getMonth() : -1; };
+    const credit = (b: any, dejaPaye: number) => b.type_paiement === 'echelonne' ? 0
+        : prefinancementRestant({ loyer: nombre(b.loyer_mensuel), charges: nombre(b.charges_mensuelles), avance: nombre(b.avance) }, rang(b), dejaPaye);
+    const prefinances = enCours.filter((b: any) => rang(b) > 0 && credit(b, Infinity) > 0);
+    const dejaPaye = new Map<number, number>();
+    if (prefinances.length) {
+        const debut = new Date(Math.min(...prefinances.map((b: any) => lireDate(b.date_debut)!.getTime())));
+        // Un an de marge : un loyer peut être reçu avant l'entrée, la règle SQL le compte aussi.
+        const avant = await ctx.api(`/finances?start_date=${dateIso(new Date(debut.getFullYear() - 1, debut.getMonth(), 1))}&end_date=${dateIso(new Date(p.annee, p.mois - 1, 0))}&statut=valide`);
+        for (const x of avant.payments) {
+            if (['loyer', 'charges'].includes(String(x.type).toLowerCase())) dejaPaye.set(x.lease_id, (dejaPaye.get(x.lease_id) ?? 0) + nombre(x.amount));
+        }
+    }
+
+    return enCours
         .map((bail: any): LoyerBail => {
             const miennes = ech.get(bail.id) || [];
             const somme = (l: any[], cle: string) => l.reduce((s, x) => s + nombre(x[cle]), 0);
@@ -122,19 +138,24 @@ export async function loyersDuMois(ctx: Contexte, p: ReturnType<typeof periode>)
             // 'paid' fait foi même si amount_paid n'a pas été tenu à jour (anciennes échéances).
             const soldees = miennes.map(e => e.status === 'paid' ? { ...e, amount_paid: Math.max(nombre(e.amount_paid), nombre(e.total_amount)) } : e);
             const paye = somme(soldees, 'amount_paid') + somme(libres.get(bail.id) || [], 'amount');
-            const reste = Math.max(0, attendu - paye);
+            const prefinance = Math.min(Math.max(0, attendu - paye), credit(bail, dejaPaye.get(bail.id) ?? 0));
+            const reste = Math.max(0, attendu - paye - prefinance);
             const echeance = lireDate(miennes[0]?.due_date)
                 || new Date(p.annee, p.mois - 1, Math.min(nombre(bail.jour_echeance) || 5, p.fin.getDate()));
             const etat = reste === 0 ? 'payé' : echeance < aujourdhui ? 'en retard' : paye > 0 ? 'partiel' : 'à venir';
-            return { bail, attendu, paye, reste, echeance, etat };
+            return { bail, attendu, paye, prefinance, reste, echeance, etat };
         })
         .filter((l: LoyerBail) => l.attendu > 0 || l.paye > 0);
 }
 
 const nomLoc = (ctx: Contexte, bail: any) =>
     ctx.annuaire.trouver(`LOC_${bail.tenant_id}`)?.libelle ?? `${bail.locataire_prenoms ?? ''} ${bail.locataire_nom ?? ''}`.trim();
+/** À dire au modèle : un loyer « payé » sans encaissement ce mois-ci l'a été d'avance, à l'entrée. */
+const avance = (l: LoyerBail) => l.prefinance > 0 ? { regle_par_prefinancement: fcfa(l.prefinance) } : {};
 const lotDe = (ctx: Contexte, bail: any) => ctx.annuaire.masquer(String(bail.ref_lot ?? ''));
-const total = (l: LoyerBail[], cle: 'attendu' | 'paye' | 'reste') => l.reduce((s, x) => s + x[cle], 0);
+const total = (l: LoyerBail[], cle: 'attendu' | 'paye' | 'prefinance' | 'reste') => l.reduce((s, x) => s + x[cle], 0);
+// Sans cette case, « attendu 85 000, encaissé 0, reste 0 » semblerait faux.
+const caseAvance = (l: LoyerBail[]) => total(l, 'prefinance') > 0 ? [{ label: "Payé d'avance", valeur: fcfa(total(l, 'prefinance')) }] : [];
 
 // ── Relances d'impayés ────────────────────────────────────────────────────────
 
@@ -148,7 +169,7 @@ export function texteRelance(nom: string, mois: string, loyers: LoyerBail[], sig
     const logement = (b: any) => [b.ref_lot, b.immeuble_nom].filter(Boolean).join(', ');
     const lignes = loyers.map(l => {
         const lieu = logement(l.bail);
-        return `- ${lieu ? `${lieu} : ` : ''}${fcfa(l.reste)}, échéance du ${dateFr(l.echeance)}${l.paye > 0 ? ` (${fcfa(l.paye)} déjà reçus sur ${fcfa(l.attendu)})` : ''}`;
+        return `- ${lieu ? `${lieu} : ` : ''}${fcfa(l.reste)}, échéance du ${dateFr(l.echeance)}${l.reste < l.attendu ? ` (${fcfa(l.attendu - l.reste)} déjà reçus sur ${fcfa(l.attendu)})` : ''}`;
     });
     // Le montant réclamé comprend les charges : le dire évite « mon loyer n'est pas de ce montant ».
     const charges = loyers.some(l => nombre(l.bail.charges_mensuelles) > 0) ? ', charges comprises,' : '';
@@ -201,13 +222,13 @@ const OUTILS: Outil[] = [
                 donnees: {
                     periode: p.nom, portee: 'baux en cours uniquement', proprietaire: prop?.code,
                     baux_en_cours: tout.length, total_attendu: fcfa(total(tout, 'attendu')),
-                    total_encaisse: fcfa(total(tout, 'paye')), total_reste: fcfa(total(tout, 'reste')),
+                    total_encaisse: fcfa(total(tout, 'paye')), total_regle_par_prefinancement: fcfa(total(tout, 'prefinance')), total_reste: fcfa(total(tout, 'reste')),
                     // Un locataire peut avoir deux logements : loyers et personnes ne se comptent pas pareil.
                     loyers_en_retard: retard.length, locataires_en_retard: new Set(retard.map(l => l.bail.tenant_id)).size, total_en_retard: fcfa(total(retard, 'reste')),
                     liste: titres[filtre], loyers_dans_liste: liste.length, locataires_dans_liste: new Set(liste.map(l => l.bail.tenant_id)).size, total_reste_dans_liste: fcfa(total(liste, 'reste')),
                     locataires: liste.slice(0, MAX_LIGNES).map(l => ({
                         locataire: `LOC_${l.bail.tenant_id}`, lot: lotDe(ctx, l.bail), attendu: fcfa(l.attendu), paye: fcfa(l.paye),
-                        reste: fcfa(l.reste), echeance: dateFr(l.echeance), etat: l.etat,
+                        reste: fcfa(l.reste), echeance: dateFr(l.echeance), etat: l.etat, ...avance(l),
                         ...(l.etat === 'en retard' ? { jours_de_retard: joursEntre(l.echeance, ctx.maintenant) } : {}),
                     })),
                     non_affiches: Math.max(0, liste.length - MAX_LIGNES),
@@ -216,7 +237,7 @@ const OUTILS: Outil[] = [
                     titre: `${titres[filtre]} · ${p.nom}`,
                     resume: [
                         { label: 'Attendu', valeur: fcfa(total(tout, 'attendu')) },
-                        { label: 'Encaissé', valeur: fcfa(total(tout, 'paye')) },
+                        { label: 'Encaissé', valeur: fcfa(total(tout, 'paye')) }, ...caseAvance(tout),
                         { label: 'Reste', valeur: fcfa(total(tout, 'reste')) },
                     ],
                     lignes: liste.slice(0, MAX_LIGNES).map(l => ({
@@ -374,7 +395,7 @@ const OUTILS: Outil[] = [
                     })),
                     mois_en_cours: mois.map(l => ({
                         periode: periode(ctx, {}).nom, lot: lotDe(ctx, l.bail), attendu: fcfa(l.attendu), paye: fcfa(l.paye),
-                        reste: fcfa(l.reste), echeance: dateFr(l.echeance), etat: l.etat,
+                        reste: fcfa(l.reste), echeance: dateFr(l.echeance), etat: l.etat, ...avance(l),
                     })),
                     derniers_paiements: derniers.map((x: any) => ({ date: jour(x.payment_date), montant: fcfa(nombre(x.amount)), type: x.type, statut: x.statut })),
                 },
@@ -382,7 +403,7 @@ const OUTILS: Outil[] = [
                     titre: loc.libelle, lien: `/dashboard/locataires/${loc.id}`,
                     resume: mois.length ? [
                         { label: 'Attendu ce mois', valeur: fcfa(total(mois, 'attendu')) },
-                        { label: 'Payé', valeur: fcfa(total(mois, 'paye')) },
+                        { label: 'Payé', valeur: fcfa(total(mois, 'paye')) }, ...caseAvance(mois),
                         { label: 'Reste', valeur: fcfa(total(mois, 'reste')) },
                     ] : [],
                     lignes: [

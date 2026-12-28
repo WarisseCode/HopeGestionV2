@@ -429,7 +429,7 @@ const AssignmentForm: React.FC<AssignmentFormProps> = ({ lot, onSuccess, onCance
                           min={0}
                           value={form.avance || ''}
                           onChange={e => set('avance', parseInt(e.target.value) || 0)}
-                          helperText={form.loyer_mensuel > 0 ? `= ${(form.avance * form.loyer_mensuel).toLocaleString('fr-FR')} FCFA` : undefined}
+                          helperText={form.loyer_mensuel > 0 ? `= ${(form.avance * form.loyer_mensuel).toLocaleString('fr-FR')} FCFA, déduits des premiers loyers` : undefined}
                         />
                       </div>
                       <Input

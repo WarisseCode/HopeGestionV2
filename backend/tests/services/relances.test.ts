@@ -7,7 +7,7 @@ const L = (n: number, o: Partial<LigneMois> = {}): LigneMois => {
     const echeance = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-05`;
     return {
         n, lease_id: 1, attendu: 80000, paye: 0, echeance, jours: Math.round((Date.UTC(2026, 11 + n, 5) - Date.UTC(2026, 11, 29)) / 864e5),
-        couvert: false, inconnu: false, hors_bail: false, tenant_id: 15, user_id: 9, nom: 'Koffi AGBODJAN', telephone: '97123456', logement: 'A01', charges: false, ...o,
+        prefinance: 0, avant_entree: false, inconnu: false, hors_bail: false, tenant_id: 15, user_id: 9, nom: 'Koffi AGBODJAN', telephone: '97123456', logement: 'A01', charges: false, ...o,
     };
 };
 const calc = (l: LigneMois[], avant = true) => calculerRelances(l, avant, 'Agence du Lac');
@@ -25,11 +25,16 @@ it('un loyer payé le mois suivant ne laisse pas de faux impayé', () => {
     expect(retard([L(-2), L(-1, { paye: 80000 }), L(0, { paye: 80000 })])).toMatchObject({ montant: 80000, periode: 'novembre 2026' });
 });
 it('ignore les mois antérieurs à la saisie, préfinancés ou hors bail', () => {
-    expect(retard([L(-3, { inconnu: true }), L(-2, { couvert: true }), L(-1, { hors_bail: true }), L(0, { paye: 80000 })])).toBeUndefined();
+    expect(retard([L(-3, { inconnu: true }), L(-2, { prefinance: 80000 }), L(-1, { hors_bail: true }), L(0, { paye: 80000 })])).toBeUndefined();
 });
 it('signale les cas douteux au lieu de changer le montant des autres écrans', () => {
-    expect(retard([L(0, { couvert: true })])).toMatchObject({ montant: 80000, a_verifier: expect.stringContaining('préfinancement') });
+    expect(retard([L(0, { avant_entree: true })])).toMatchObject({ montant: 80000, a_verifier: "Bail commencé après l'échéance de ce mois" });
     expect(retard([L(-1, { paye: 160000 }), L(0)])).toMatchObject({ montant: 80000, a_verifier: '80 000 FCFA reçus en trop les mois précédents' });
+});
+it('déduit le préfinancement : rien à réclamer, ou seulement le complément', () => {
+    expect(calc([L(-1, { prefinance: 80000 }), L(0, { prefinance: 80000 }), L(1, { prefinance: 80000 })])).toEqual([]);
+    expect(retard([L(0, { prefinance: 50000 })])).toMatchObject({ montant: 30000, a_verifier: null });
+    expect(retard([L(0, { prefinance: 50000 })])!.texte).toContain('(50 000 FCFA déjà reçus sur 80 000 FCFA)');
 });
 it('échéance proche : 7 jours, avance déduite, bail terminé exclu', () => {
     expect(calc([L(0, { paye: 80000 }), L(1)])).toMatchObject([{ type: 'proche', montant: 80000, jours: 7, periode: 'janvier 2027' }]);

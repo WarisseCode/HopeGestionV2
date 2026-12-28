@@ -132,6 +132,7 @@ const CreateContratForm: React.FC<Props> = ({ form, setForm, locataires, lots, o
             endIcon={<span className="text-xs text-base-content/40">{form.devise}</span>} />
           <Input amount label="Préfinancement" type="number" min={0} value={form.avance || ''}
             onChange={e => setForm(f => ({ ...f, avance: Number(e.target.value) }))}
+            helperText={form.type_contrat === 'location' ? "Montant payé à l'avance, déduit des premiers loyers" : undefined}
             endIcon={<span className="text-xs text-base-content/40">{form.devise}</span>} />
 
           {form.type_contrat === 'location' && (
