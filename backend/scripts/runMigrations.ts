@@ -1878,6 +1878,25 @@ const MIGRATIONS: Migration[] = [
         // La page Relances envoie aussi des notifications : l'historique dit par quel moyen.
         // Toutes les relances déjà enregistrées ont été ouvertes dans WhatsApp.
         sql: `ALTER TABLE relances ADD COLUMN IF NOT EXISTS canal VARCHAR(15) NOT NULL DEFAULT 'whatsapp';`
+    },
+    {
+        name: '079_accords_whatsapp',
+        // Registre des accords et refus de recevoir WhatsApp : des ajouts seulement, la dernière ligne
+        // fait foi. Pas de owner_id, comme relances : la visibilité passe par le locataire.
+        sql: `
+            CREATE TABLE IF NOT EXISTS accords_whatsapp (
+                id SERIAL PRIMARY KEY,
+                tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                accord BOOLEAN NOT NULL,
+                telephone VARCHAR(20),
+                moyen VARCHAR(15),
+                recueilli_le DATE NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK (NOT accord OR (telephone IS NOT NULL AND moyen IS NOT NULL))
+            );
+            CREATE INDEX IF NOT EXISTS idx_accords_whatsapp_tenant ON accords_whatsapp (tenant_id, id DESC);
+        `
     }
 ];
 
