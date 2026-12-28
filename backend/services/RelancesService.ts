@@ -14,8 +14,10 @@ export type Canal = 'whatsapp' | 'notification';
 /** Un mois d'un bail. n : 0 = mois en cours, négatif = mois précédent, 1 = mois suivant. */
 export interface LigneMois {
     n: number; lease_id: number; attendu: number; paye: number; echeance: string; jours: number;
-    /** Mois payé d'avance à l'entrée, ou échéance antérieure au début du bail. */
-    couvert: boolean;
+    /** Part soldée par le préfinancement du bail. */
+    prefinance: number;
+    /** Échéance antérieure au début du bail : le premier loyer se règle à l'entrée. */
+    avant_entree: boolean;
     /** Antérieur à l'enregistrement du bail : ses paiements n'ont pas pu être saisis. */
     inconnu: boolean;
     hors_bail: boolean;
@@ -39,13 +41,9 @@ const SITUATION_SQL = `
     WITH mois AS (SELECT n, (date_trunc('month', CURRENT_DATE) + make_interval(months => n))::date AS jour
                     FROM generate_series(-${MOIS_EN_ARRIERE}, 1) n),
          dus AS (SELECT m.n, m.jour, c.* FROM mois m CROSS JOIN LATERAL (${loyersDuMoisSql('l.owner_id = $1', 'm.jour')}) c)
-    SELECT d.n, d.id AS lease_id, d.attendu::float AS attendu, d.paye::float AS paye,
+    SELECT d.n, d.id AS lease_id, d.attendu::float AS attendu, d.paye::float AS paye, d.prefinance::float AS prefinance,
            to_char(d.echeance, 'YYYY-MM-DD') AS echeance, (d.echeance::date - CURRENT_DATE) AS jours,
-           -- Préfinancement : un nombre de mois sur certains écrans, un montant sur d'autres.
-           (d.echeance::date < l.date_debut OR
-            (EXTRACT(YEAR FROM d.jour) - EXTRACT(YEAR FROM l.date_debut)) * 12
-              + EXTRACT(MONTH FROM d.jour) - EXTRACT(MONTH FROM l.date_debut)
-            < COALESCE(CASE WHEN l.avance < 100 THEN l.avance ELSE ROUND(l.avance / NULLIF(l.loyer_actuel, 0)) END, 0)) AS couvert,
+           (d.echeance::date < l.date_debut) AS avant_entree,
            d.jour < date_trunc('month', COALESCE(l.created_at, l.date_debut)) AS inconnu,
            (l.date_fin IS NOT NULL AND d.echeance::date > l.date_fin) AS hors_bail,
            t.id AS tenant_id, u.id AS user_id, TRIM(CONCAT_WS(' ', t.prenoms, t.nom)) AS nom, t.telephone_principal AS telephone,
@@ -104,26 +102,27 @@ export function calculerRelances(lignes: LigneMois[], precedents: boolean, signa
     const du = (l: LigneMois, reste: number): Du => ({
         logement: l.logement, mois: nomMois(l.echeance), echeance: l.echeance, jours: l.jours, reste, attendu: l.attendu, precedent: l.n < 0,
     });
+    const net = (m: LigneMois) => m.attendu - m.prefinance;
 
     for (const mois of baux.values()) {
         const courant = mois.find(m => m.n === 0), suivant = mois.find(m => m.n === 1);
-        const avant = mois.filter(m => m.n < 0 && !m.couvert && !m.inconnu && !m.hors_bail).sort((a, b) => a.n - b.n);
+        const avant = mois.filter(m => m.n < 0 && !m.avant_entree && !m.inconnu && !m.hors_bail).sort((a, b) => a.n - b.n);
 
         // Mois précédents : on compare les totaux. Un loyer de novembre payé en décembre compte sur
         // décembre ; mois par mois, novembre semblerait impayé alors que tout est réglé.
-        const tropCourant = Math.max(0, (courant?.paye ?? 0) - (courant?.attendu ?? 0));
+        const tropCourant = Math.max(0, courant ? courant.paye - net(courant) : 0);
         let cagnotte = avant.reduce((s, m) => s + m.paye, 0) + tropCourant;
         const impayes: Du[] = [];
         for (const m of avant) { // le paiement solde d'abord le mois le plus ancien
-            const pris = Math.min(cagnotte, m.attendu);
+            const pris = Math.min(cagnotte, net(m));
             cagnotte -= pris;
-            if (m.attendu - pris > 0) impayes.push(du(m, m.attendu - pris));
+            if (net(m) - pris > 0) impayes.push(du(m, net(m) - pris));
         }
 
-        const doute = (m: LigneMois) => m.couvert ? 'Loyer peut-être déjà couvert par le préfinancement du bail'
+        const doute = (m: LigneMois) => m.avant_entree ? "Bail commencé après l'échéance de ce mois"
             // Ce surplus n'est pas déduit d'office : les autres écrans affichent le mois comme dû.
             : cagnotte > 0 && m.n === 0 ? `${fcfa(cagnotte)} reçus en trop les mois précédents` : null;
-        const resteCourant = courant ? Math.max(0, courant.attendu - courant.paye) : 0;
+        const resteCourant = courant ? Math.max(0, net(courant) - courant.paye) : 0;
         const enRetard = !!courant && resteCourant > 0 && courant.jours < 0;
         const dus = [...(precedents ? impayes : []), ...(enRetard ? [du(courant!, resteCourant)] : [])];
         if (dus.length) ajouter('retard', mois[0]!, dus, enRetard ? doute(courant!) : null);
@@ -131,7 +130,7 @@ export function calculerRelances(lignes: LigneMois[], precedents: boolean, signa
         if (courant && resteCourant > 0 && courant.jours >= 0 && courant.jours <= JOURS_PROCHE) ajouter('proche', courant, [du(courant, resteCourant)], doute(courant));
         if (suivant && !suivant.hors_bail && suivant.jours <= JOURS_PROCHE) {
             // Un trop-perçu a déjà soldé les mois précédents : seul ce qu'il en reste est une avance.
-            const reste = Math.max(0, suivant.attendu - suivant.paye - Math.min(cagnotte, tropCourant));
+            const reste = Math.max(0, net(suivant) - suivant.paye - Math.min(cagnotte, tropCourant));
             if (reste > 0) ajouter('proche', suivant, [du(suivant, reste)], doute(suivant));
         }
     }

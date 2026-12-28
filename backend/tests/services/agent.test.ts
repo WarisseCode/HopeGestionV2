@@ -104,6 +104,15 @@ describe('Loyers du mois', () => {
         });
         expect(await calculer(d)).toEqual([[1, 85000, 85000, 0, 'payé']]);
     });
+    it("mois payés d'avance à l'entrée : couverts, puis dus une fois l'avance épuisée", async () => {
+        const b = (id: number, avance: string, mois: number) => bail(id, 12, 'A', 'B', { avance, date_debut: jour(2026, mois, 1), charges_mensuelles: '5000' });
+        const avant = '/finances?start_date=2025-10-01&end_date=2026-11-30&statut=valide';
+        const d = donnees({ '/locations': { locations: [b(1, '3', 10), b(2, '2', 10), b(3, '160000', 11)] }, [avant]: { payments: [] } });
+        expect((await calculer(d)).map(l => l[3])).toEqual([0, 85000, 0]);
+        // Le bail 2 a payé octobre à part : son avance couvre novembre et décembre.
+        d[avant] = { payments: [{ lease_id: 2, amount: '85000', type: 'loyer', schedule_id: 4 }, { lease_id: 2, amount: '900000', type: 'caution', schedule_id: null }] };
+        expect((await calculer(d)).map(l => l[3])).toEqual([0, 0, 0]);
+    });
     it('ignore les baux terminés, les ventes, et les baux échelonnés sans échéance ce mois-ci', async () => {
         const d = donnees({ '/locations': { locations: [bail(1, 12, 'A', 'B', { statut: 'resilie' }), bail(2, 15, 'A', 'B', { type_contrat: 'vente' }), bail(3, 18, 'A', 'B', { type_paiement: 'echelonne' })] } });
         expect(await calculer(d)).toEqual([]);
