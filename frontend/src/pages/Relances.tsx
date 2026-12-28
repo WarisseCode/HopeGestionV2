@@ -1,8 +1,8 @@
 // Relances de loyer : locataires en retard et échéances proches, à prévenir par notification
 // (tous en un clic) ou par WhatsApp (l'un après l'autre). Montants et textes viennent du serveur.
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Bell, CheckCircle, ChevronDown, MessageCircle } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Bell, CheckCircle, ChevronDown, MessageCircle, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { dernieresRelances, locatairesARelancer, relancer, type LocataireARelancer, type RelanceFaite, type TypeRelance } from '../api/relancesApi';
 import { formatDateHeure, dateEcheance } from '../utils/relances';
@@ -73,13 +73,16 @@ const VIDE: Record<TypeRelance, [string, string]> = {
   proche: ['Aucune échéance proche', 'Aucun loyer à payer dans les 7 prochains jours.'],
 };
 
-const Relances: React.FC = () => {
+interface Selection { type: TypeRelance; ids: Set<number> }
+interface EcranProps { selection: Selection | null; avecPrecedents: boolean; onToutVoir: () => void }
+
+const Ecran: React.FC<EcranProps> = ({ selection, avecPrecedents, onToutVoir }) => {
   const { user } = useUser();
   const [liste, setListe] = useState<LocataireARelancer[] | null>(null);
   const [faites, setFaites] = useState<Record<number, RelanceFaite>>({});
   const [erreur, setErreur] = useState<string | null>(null);
-  const [onglet, setOnglet] = useState<TypeRelance>('retard');
-  const [precedents, setPrecedents] = useState(true);
+  const [onglet, setOnglet] = useState<TypeRelance>(selection?.type ?? 'retard');
+  const [precedents, setPrecedents] = useState(avecPrecedents);
   // Seuls les choix faits à la main sont gardés ; le reste suit la règle « coché d'office ».
   const [choix, setChoix] = useState<Record<string, boolean>>({});
   const [confirmer, setConfirmer] = useState(false);
@@ -97,11 +100,16 @@ const Relances: React.FC = () => {
   useEffect(() => { charger(precedents); }, [charger, precedents]);
 
   const peutNotifier = ['admin', 'gestionnaire'].includes(user?.role ?? '') || !!(user as { permissions?: Record<string, boolean> } | null)?.permissions?.locataires_write;
-  const visibles = (liste ?? []).filter(l => l.type === onglet);
-  const estCoche = (l: LocataireARelancer) => {
+  // La sélection de l'assistant ne filtre que sa liste ; l'autre onglet reste entier.
+  const deListe = (t: TypeRelance) => (liste ?? []).filter(l => l.type === t && (selection?.type !== t || selection.ids.has(l.tenant_id)));
+  const visibles = deListe(onglet);
+  const filtree = selection?.type === onglet;
+  const absents = filtree && liste ? selection.ids.size - new Set(visibles.map(l => l.tenant_id)).size : 0;
+  const parDefaut = (l: LocataireARelancer) => {
     const d = faites[l.tenant_id];
-    return choix[cle(l)] ?? (!l.a_verifier && !(d && ouvertLe - new Date(d.created_at).getTime() < TROIS_JOURS));
+    return !l.a_verifier && !(d && ouvertLe - new Date(d.created_at).getTime() < TROIS_JOURS);
   };
+  const estCoche = (l: LocataireARelancer) => choix[cle(l)] ?? parDefaut(l);
   const coches = visibles.filter(estCoche);
   const aNotifier = coches.filter(l => l.compte), aEcrire = coches.filter(l => l.telephone);
   const tous = visibles.length > 0 && coches.length === visibles.length;
@@ -129,7 +137,7 @@ const Relances: React.FC = () => {
         {(['retard', 'proche'] as const).map(t => (
           <button key={t} type="button" aria-pressed={onglet === t} onClick={() => setOnglet(t)}
             className={`min-h-11 px-2 sm:px-4 -mb-px border-b-2 font-semibold whitespace-nowrap text-sm sm:text-base ${FOCUS} ${onglet === t ? 'border-primary text-primary' : 'border-transparent text-base-content/70'}`}>
-            {t === 'retard' ? 'En retard' : 'Échéance proche'}{liste && ` (${liste.filter(l => l.type === t).length})`}
+            {t === 'retard' ? 'En retard' : 'Échéance proche'}{liste && ` (${deListe(t).length})`}
           </button>
         ))}
       </div>
@@ -142,13 +150,23 @@ const Relances: React.FC = () => {
         </label>
       )}
 
+      {filtree && !erreur && (
+        <div role="status" className="flex flex-wrap items-start sm:items-center gap-x-4 gap-y-2 bg-primary/10 rounded-xl px-4 py-3">
+          <Sparkles size={18} aria-hidden="true" className="shrink-0 text-primary" />
+          <p className="min-w-0 flex-1 basis-48 text-sm"><span className="font-semibold">Sélection préparée par l'assistant.</span> Relisez, puis envoyez.
+            {absents > 0 && ` ${pluriel(absents, 'locataire')} n'${absents > 1 ? 'ont' : 'a'} rien à régler dans cette liste.`}
+            {visibles.some(l => !parDefaut(l)) && ' Les locataires à vérifier ou relancés depuis moins de 3 jours ne sont pas cochés.'}</p>
+          <button type="button" onClick={onToutVoir} className="btn btn-sm btn-outline min-h-11">Voir toute la liste</button>
+        </div>
+      )}
+
       {erreur ? <LoadErrorState message={erreur} onRetry={() => { setErreur(null); setListe(null); charger(precedents); }} />
         : !liste ? <div role="status" aria-label="Chargement des relances"><SkeletonLoader /></div>
         : visibles.length === 0 ? (
           <div className="py-14 text-center">
             <CheckCircle size={36} aria-hidden="true" className="mx-auto text-success" />
-            <p className="mt-3 font-semibold">{VIDE[onglet][0]}</p>
-            <p className="text-sm text-base-content/70">{VIDE[onglet][1]}</p>
+            <p className="mt-3 font-semibold">{filtree ? 'Rien à réclamer pour cette sélection' : VIDE[onglet][0]}</p>
+            <p className="text-sm text-base-content/70">{filtree ? 'Ces locataires sont à jour, ou leur loyer a été réglé entre-temps.' : VIDE[onglet][1]}</p>
           </div>
         ) : (
           <section aria-label={onglet === 'retard' ? 'Locataires en retard' : 'Échéances proches'} className="bg-base-100 border border-base-300 rounded-2xl">
@@ -187,6 +205,16 @@ const Relances: React.FC = () => {
         onOuvrir={l => { relancer('whatsapp', [l], precedents).catch(() => toast.error("Cette relance n'a pas pu être ajoutée à l'historique.")); }} />}
     </div>
   );
+};
+
+// L'assistant ouvre cette page avec ?type=retard&pour=12,15. L'adresse ne porte que des numéros :
+// un locataire d'une autre agence n'est pas dans la liste du serveur, il est donc ignoré.
+const Relances: React.FC = () => {
+  const [params, setParams] = useSearchParams();
+  const ids = (params.get('pour') ?? '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0);
+  const selection: Selection | null = ids.length ? { type: params.get('type') === 'proche' ? 'proche' : 'retard', ids: new Set(ids) } : null;
+  // `key` : une nouvelle sélection demandée depuis cette page repart de zéro (onglet, cases cochées).
+  return <Ecran key={params.toString()} selection={selection} avecPrecedents={params.get('mois') !== 'courant'} onToutVoir={() => setParams({})} />;
 };
 
 export default Relances;

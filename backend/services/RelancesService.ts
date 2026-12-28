@@ -25,7 +25,7 @@ export interface LigneMois {
 }
 export interface Du { logement: string; mois: string; echeance: string; jours: number; reste: number; attendu: number; precedent: boolean }
 export interface Relance {
-    tenant_id: number; type: TypeRelance; nom: string; telephone: string | null; compte: boolean;
+    owner_id?: number; tenant_id: number; type: TypeRelance; nom: string; telephone: string | null; compte: boolean;
     dus: Du[]; montant: number; jours: number; periode: string;
     /** Raison de vérifier avant d'écrire : la ligne n'est alors pas cochée d'office. */
     a_verifier: string | null;
@@ -155,7 +155,7 @@ const signatureDe = async (client: PoolClient, userId: number): Promise<string> 
 export async function listerRelances(client: PoolClient, ownerIds: number[], userId: number, precedents: boolean): Promise<Relance[]> {
     const signature = await signatureDe(client, userId);
     const tout: Interne[] = [];
-    for (const id of ownerIds) tout.push(...await avecProprietaire(client, id, () => situation(client, id, precedents, signature)));
+    for (const id of ownerIds) tout.push(...(await avecProprietaire(client, id, () => situation(client, id, precedents, signature))).map(r => ({ ...r, owner_id: id })));
     return tout.sort((a, b) => a.jours - b.jours || b.montant - a.montant).map(({ user_id: _compte, ...r }) => r);
 }
 
