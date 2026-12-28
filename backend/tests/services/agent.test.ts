@@ -119,69 +119,73 @@ describe('Loyers du mois', () => {
     });
 });
 
-describe("Relances d'impayés", () => {
-    const avecTel = (o: Record<string, any> = {}) => {
-        const d = donnees({ '/auth/profile': { user: { nom: 'Agence', prenom: 'Test' } }, ...o });
-        d['/locataires'].locataires[1].telephone_principal = '97 12 34 56';
-        return d;
-    };
-    const preparer = async (d: Record<string, any>, args: object = {}) => {
-        const m = modele(['preparer_relances', args], 'La relance est prête à relire.');
+describe('Relances', () => {
+    const R = (tenant_id: number, nom: string, o: object = {}) => ({ owner_id: 3, tenant_id, type: 'retard', nom, telephone: '+2290197123456', montant: 85000, jours: -18, periode: 'décembre 2026', a_verifier: null, ...o });
+    const LISTE = [
+        R(15, 'Koffi DOSSOU', { montant: 170000, jours: -48, periode: 'novembre à décembre 2026' }),
+        R(12, 'Koffi AGBODJAN', { jours: -8, telephone: null, a_verifier: '5 000 FCFA reçus en trop les mois précédents' }),
+        R(18, 'Aïcha TCHANÉ', { type: 'proche', jours: 5 }),
+    ];
+    const avec = (o: Record<string, any> = {}) => donnees({ '/relances?precedents=1': { relances: LISTE }, '/locataires/relances': { relances: [] }, ...o });
+    const preparer = async (args: object = {}, d = avec()) => {
+        const m = modele(['preparer_relances', args], 'Voici ce que je trouve.');
         const r = await poser('Prépare les relances', m, d);
-        return { r, m, vu: JSON.parse(m.recus.at(-1)!.at(-1)!.content) };
+        return { r, m, vu: JSON.parse(m.recus.at(-1)!.at(-1)!.content), lien: r.cartes[0]?.lien };
     };
 
-    it('un message par locataire en retard, montant exact, numéro normalisé, rien de nominatif envoyé', async () => {
-        const { r, m, vu } = await preparer(avecTel());
-        expect(r.statut).toBe('ok');
-        expect(r.cartes[0]!.messages).toHaveLength(1); // Koffi AGBODJAN a payé, Aïcha n'est pas encore à l'échéance
-        const msg = r.cartes[0]!.messages![0]!;
-        expect(msg).toMatchObject({ nom: 'Koffi DOSSOU', montant: '85 000 FCFA', telephone: '+2290197123456', detail: 'A2 · 18 jours de retard' });
-        expect(msg.texte).toContain('Bonjour Koffi DOSSOU,');
-        expect(msg.texte).toContain('loyer de décembre 2026, charges comprises,');
-        expect(msg.texte).toContain('- A2 : 85 000 FCFA, échéance du 05/12/2026');
-        expect(msg.texte.endsWith('Cordialement,\nAgence Test')).toBe(true);
-        expect(vu).toMatchObject({ messages_prepares: 1, total_a_reclamer: '85 000 FCFA', sans_numero_valide: 0 });
-        expect(JSON.stringify(m.recus)).not.toMatch(/dossou|koffi|97 ?12|Agence Test/i);
+    it('renvoie à la page Relances avec les locataires choisis, sans rien de nominatif envoyé au modèle', async () => {
+        const { r, m, vu, lien } = await preparer();
+        expect(lien).toBe('/dashboard/relances?type=retard&pour=15,12');
+        expect(r.cartes[0]).toMatchObject({ titre: 'Relances · 2 locataires, en retard', action: 'Relire et envoyer', resume: [{ label: 'Total à réclamer', valeur: '255 000 FCFA' }] });
+        expect(r.cartes[0]!.lignes[0]).toMatchObject({ titre: 'Koffi DOSSOU', valeur: '170 000 FCFA', detail: 'novembre à décembre 2026 · 48 jours de retard' });
+        expect(vu).toMatchObject({ locataires_selectionnes: 2, total_a_reclamer: '255 000 FCFA', sans_numero_valide: 1 });
+        expect(vu.locataires[1].a_verifier).toContain('reçus en trop');
+        expect(JSON.stringify(m.recus)).not.toMatch(/dossou|agbodjan|koffi|97 ?12/i);
+    });
+    it('retard minimum, échéances proches, propriétaire, mois en cours seulement', async () => {
+        expect((await preparer({ jours_de_retard_min: 11 })).lien).toBe('/dashboard/relances?type=retard&pour=15');
+        expect((await preparer({ type: 'proche' })).lien).toBe('/dashboard/relances?type=proche&pour=18');
+        expect((await preparer({ proprietaire: 'PROP_14' })).r.cartes).toEqual([]);
+        const d = avec({ '/relances?precedents=0': { relances: [R(15, 'Koffi DOSSOU')] } });
+        expect((await preparer({ mois_en_cours_seulement: true }, d)).lien).toBe('/dashboard/relances?type=retard&pour=15&mois=courant');
+        expect((await preparer({ jours_de_retard_min: -2 })).vu.erreur).toBeTruthy();
     });
     it('dernière relance connue : signalée au modèle ; historique illisible : dit, pas « jamais »', async () => {
-        const relances = { relances: [{ tenant_id: 15, created_at: new Date(2026, 11, 21, 9).toISOString() }] };
-        expect((await preparer(avecTel({ '/locataires/relances': relances }))).vu.locataires[0].derniere_relance).toBe('21/12/2026 (il y a 2 jours)');
-        expect((await preparer(avecTel({ '/locataires/relances': { relances: [] } }))).vu.locataires[0].derniere_relance).toBe('aucune relance enregistrée dans HopeGestion');
-        expect((await preparer(avecTel())).vu.locataires[0].derniere_relance).toBe('historique indisponible');
-    });
-    it('deux logements en retard : un seul message, avec le total et ce qui est déjà reçu', async () => {
-        const { r } = await preparer(avecTel({
-            '/locations': { locations: [bail(2, 15, 'DOSSOU', 'Koffi'), bail(4, 15, 'DOSSOU', 'Koffi', { jour_echeance: 10 })] },
-            '/finances?start_date=2026-12-01&end_date=2026-12-31&statut=valide': { payments: [{ lease_id: 4, amount: '40000', type: 'loyer', schedule_id: null }] },
-        }));
-        expect(r.cartes[0]!.messages).toHaveLength(1);
-        expect(r.cartes[0]!.messages![0]!.texte).toContain('- A4 : 45 000 FCFA, échéance du 10/12/2026 (40 000 FCFA déjà reçus sur 85 000 FCFA)\nTotal : 130 000 FCFA');
+        const derniere = async (d: Record<string, any>) => (await preparer({}, d)).vu.locataires[0].derniere_relance;
+        expect(await derniere(avec({ '/locataires/relances': { relances: [{ tenant_id: 15, created_at: new Date(2026, 11, 21, 9).toISOString() }] } }))).toBe('21/12/2026 (il y a 2 jours)');
+        expect(await derniere(avec())).toBe('aucune relance enregistrée dans HopeGestion');
+        expect(await derniere(avec({ '/locataires/relances': new ErreurApi(500) }))).toBe('historique indisponible');
     });
     it('paramètres facultatifs à null : acceptés, comme absents', async () => {
-        expect((await preparer(avecTel(), { mois: null, annee: null, locataires: null, proprietaire: null })).vu.messages_prepares).toBe(1);
+        expect((await preparer({ type: null, locataires: null, proprietaire: null, jours_de_retard_min: null, mois_en_cours_seulement: null })).vu.locataires_selectionnes).toBe(2);
         for (const { parametres: p } of definitions as any[]) for (const [nom, v] of Object.entries<any>(p.properties)) {
             if (!p.required.includes(nom)) { expect(v.type).toContain('null'); if (v.enum) expect(v.enum).toContain(null); }
         }
     });
-    it('locataire demandé mais pas en retard : aucun message, et le modèle le sait', async () => {
-        const { r, vu } = await preparer(avecTel(), { locataires: ['LOC_18'] });
+    it('locataire demandé mais rien à réclamer : pas de carte, et le modèle le sait', async () => {
+        const m = modele(['preparer_relances', { locataires: ['LOC_18'] }], 'La sélection est prête à être relue.', "LOC_18 n'a rien à régler.");
+        const r = await poser('Relance Aïcha', m, avec({ '/relances?precedents=1': { relances: LISTE.slice(0, 2) } }));
         expect(r.cartes).toEqual([]);
-        expect(vu).toMatchObject({ messages_prepares: 0, sans_retard: ['LOC_18'] });
+        expect(JSON.parse(m.recus[1]!.at(-1)!.content)).toMatchObject({ locataires_selectionnes: 0, rien_a_reclamer: ['LOC_18'] });
+        expect(r.texte).toBe("Aïcha TCHANÉ n'a rien à régler."); // la sélection inventée a été refusée
     });
-    it('numéro et profil indisponibles : le message existe quand même', async () => {
-        const { r, vu } = await preparer(donnees());
-        expect(r.cartes[0]!.messages![0]!).toMatchObject({ telephone: null });
-        expect(r.cartes[0]!.messages![0]!.texte.endsWith('Cordialement,')).toBe(true);
-        expect(vu.sans_numero_valide).toBe(1);
+    it('locataire demandé absent des retards mais à payer bientôt : bonne liste, et signalé', async () => {
+        const { vu, lien } = await preparer({ locataires: ['LOC_18'] });
+        expect(lien).toBe('/dashboard/relances?type=proche&pour=18');
+        expect(vu.attention).toContain('échéance proche');
+    });
+    it('droit refusé : dit au modèle, aucune carte', async () => {
+        const { r, vu } = await preparer({}, avec({ '/relances?precedents=1': new ErreurApi(403) }));
+        expect(r.cartes).toEqual([]);
+        expect(vu.erreur).toContain("n'a pas le droit");
     });
     it.each(["J'ai envoyé la relance.", 'Le message a été envoyé.', 'Les messages sont envoyés.'])('« %s » : refusé, rien ne part', async faux => {
-        const m = modele(['preparer_relances', {}], faux, 'Le message est prêt à relire.');
-        expect((await poser('Relance les retards', m, avecTel())).texte).toBe('Le message est prêt à relire.');
+        const m = modele(['preparer_relances', {}], faux, 'La sélection est prête à relire.');
+        expect((await poser('Relance les retards', m, avec())).texte).toBe('La sélection est prête à relire.');
     });
     it.each(["Rien n'est envoyé.", "Le message n'a pas été envoyé.", 'Il est prêt à être envoyé.'])('« %s » : accepté', async juste => {
         const m = modele(['preparer_relances', {}], juste);
-        expect((await poser('Relance les retards', m, avecTel())).texte).toBe(juste);
+        expect((await poser('Relance les retards', m, avec())).texte).toBe(juste);
         expect(m.recus).toHaveLength(2);
     });
 });

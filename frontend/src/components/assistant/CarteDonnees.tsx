@@ -4,7 +4,6 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import type { Carte, LigneCarte } from '../../api/agentApi';
-import Relances from './Relances';
 
 const TONS = { alerte: 'text-error', ok: 'text-success', neutre: 'text-base-content' } as const;
 const VISIBLES = 5;
@@ -25,7 +24,13 @@ const Ligne: React.FC<{ ligne: LigneCarte; onNavigate: () => void }> = ({ ligne,
     : <div className={classes}>{contenu}</div>;
 };
 
-const CarteDonnees: React.FC<{ carte: Carte; messageId: number; onNavigate: () => void }> = ({ carte, messageId, onNavigate }) => {
+const CarteDonnees: React.FC<{ carte: Carte; onNavigate: () => void }> = ({ carte: recue, onNavigate }) => {
+  // Une ancienne carte de relance montrait des messages figés : elle renvoie maintenant à la page,
+  // qui recalcule. Son montant n'est pas repris, un loyer a pu être payé depuis.
+  const carte: Carte = recue.messages?.length ? {
+    titre: recue.titre, lignes: recue.messages.map(m => ({ titre: m.nom, detail: m.detail })),
+    lien: `/dashboard/relances?type=retard&pour=${recue.messages.map(m => m.locataire_id).join(',')}`, action: 'Relire et envoyer',
+  } : recue;
   const [tout, setTout] = React.useState(false);
   const lignes = tout ? carte.lignes : carte.lignes.slice(0, VISIBLES);
   const caches = carte.lignes.length - lignes.length;
@@ -42,7 +47,6 @@ const CarteDonnees: React.FC<{ carte: Carte; messageId: number; onNavigate: () =
           ))}
         </dl>
       )}
-      {!!carte.messages?.length && <Relances messageId={messageId} messages={carte.messages} prepareLe={carte.prepare_le} onNavigate={onNavigate} />}
       {lignes.length > 0 && (
         <div className="divide-y divide-base-200 border-t border-base-200">
           {lignes.map((l, i) => <Ligne key={i} ligne={l} onNavigate={onNavigate} />)}
@@ -58,7 +62,7 @@ const CarteDonnees: React.FC<{ carte: Carte; messageId: number; onNavigate: () =
       )}
       {carte.lien && (
         <Link to={carte.lien} onClick={onNavigate} className="flex items-center justify-between px-3 py-2.5 text-sm font-medium text-primary border-t border-base-200 hover:bg-base-200/60">
-          Ouvrir la page <ChevronRight size={16} aria-hidden="true" />
+          {carte.action ?? 'Ouvrir la page'} <ChevronRight size={16} aria-hidden="true" />
         </Link>
       )}
     </section>

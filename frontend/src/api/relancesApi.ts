@@ -7,11 +7,6 @@ export interface RelanceFaite { id: number; tenant_id: number; periode: string |
 /** La dernière relance de chaque locataire. */
 export const dernieresRelances = () => apiCall<{ relances: RelanceFaite[] }>(`${API_URL}/locataires/relances`);
 export const relancesDuLocataire = (id: number) => apiCall<{ relances: RelanceFaite[] }>(`${API_URL}/locataires/${id}/relances`);
-export const enregistrerRelance = (locataireId: number, messageId: number) =>
-  apiCall<{ relance: RelanceFaite }>(`${API_URL}/locataires/${locataireId}/relances`, {
-    method: 'POST', body: JSON.stringify({ message_id: messageId }),
-    keepalive: true, // sur téléphone, WhatsApp passe devant et le navigateur coupe les requêtes en cours
-  });
 
 export type TypeRelance = 'retard' | 'proche';
 export interface Du { logement: string; mois: string; echeance: string; jours: number; reste: number; attendu: number; precedent: boolean }

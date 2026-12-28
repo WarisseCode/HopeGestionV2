@@ -2676,7 +2676,7 @@ Mis à jour automatiquement après chaque tâche.
 
 ### T-156 : Assistant : relances d'impayés prêtes à envoyer
 - **Date** : 2026-12-27
-- **Statut** : Terminée
+- **Statut** : Modifiée (voir T-161)
 - **Type** : Fonctionnalité
 - **Description** : Étape 2 du plan de l'assistant. « Prépare une relance pour les locataires en retard » affiche un message par locataire, avec le montant exact. Le gestionnaire relit, corrige, puis l'ouvre dans son WhatsApp ou le copie. L'assistant n'envoie rien.
 - **Fichiers touchés** : `backend/services/agent/outils.ts`, `agent.ts`, `gateway.ts`, `backend/scripts/agentEval.ts`, `backend/tests/services/agent.test.ts`, `agent.gateway.test.ts`, `frontend/src/components/assistant/Relances.tsx` (nouveau), `CarteDonnees.tsx`, `AssistantPanel.tsx`, `frontend/src/api/agentApi.ts`
@@ -2690,7 +2690,7 @@ Mis à jour automatiquement après chaque tâche.
 
 ### T-157 : Historique des relances d'impayés
 - **Date** : 2026-12-27
-- **Statut** : Terminée
+- **Statut** : Modifiée (voir T-161)
 - **Type** : Fonctionnalité
 - **Description** : Chaque relance ouverte dans WhatsApp depuis l'assistant est enregistrée (date, mois, montant, auteur). La dernière s'affiche sous le nom du locataire dans l'assistant, qui signale aussi une relance récente. L'historique complet est dans l'onglet Paiements de la fiche du locataire.
 - **Fichiers touchés** : `backend/scripts/runMigrations.ts` (migration `076_relances`), `backend/routes/locataireRoutes.ts`, `backend/services/agent/outils.ts`, `backend/tests/routes/locataire.relances.test.ts` (nouveau), `backend/tests/services/agent.test.ts`, `frontend/src/api/relancesApi.ts` (nouveau), `frontend/src/utils/relances.ts` (nouveau), `frontend/src/components/locataires/HistoriqueRelances.tsx` (nouveau), `frontend/src/pages/LocataireDetails.tsx`, `frontend/src/components/assistant/Relances.tsx`, `CarteDonnees.tsx`, `AssistantPanel.tsx`
@@ -2735,3 +2735,18 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : L'avance solde les premiers mois non payés, dans l'ordre, puis s'épuise ; elle ne sert jamais au-delà de sa durée plus le mois d'entrée, pour ne pas masquer de vrais impayés. Sous 100, la valeur est un nombre de mois, sinon un montant (les écrans n'enregistrent pas la même unité). Elle est convertie en mois charges comprises. L'encaissé n'est pas modifié : seul le reste à payer baisse. Les baux échelonnés, qui suivent leur échéancier, ne sont pas concernés.
 - **Problèmes rencontrés** : La règle existe en SQL et en TypeScript (assistant) ; les deux ont été comparées sur environ 300 baux aléatoires et quatre mois, sans écart. Une avance saisie aussi comme paiement couvre un mois de trop. Les échéances générées (page Transactions) et la pastille de paiement de la liste des locataires suivent d'autres règles et ne tiennent pas compte de l'avance.
 - **Remplace / modifie** : Complète T-158 et T-159
+
+### T-161 : Assistant relié à la page Relances
+- **Date** : 2026-12-28
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Quand un gestionnaire demande une relance à l'assistant, celui-ci choisit les locataires et ouvre la page Relances avec eux déjà sélectionnés. Le gestionnaire relit et envoie lui-même. L'assistant sait aussi préparer les échéances des 7 prochains jours, filtrer par durée de retard ou par propriétaire, et réclamer les mois précédents ou seulement le mois en cours.
+- **Fichiers touchés** : `backend/services/agent/outils.ts`, `backend/services/agent/agent.ts`, `backend/services/RelancesService.ts`, `backend/routes/locataireRoutes.ts`, `backend/tests/services/agent.test.ts`, `backend/tests/routes/locataire.relances.test.ts`, `frontend/src/pages/Relances.tsx`, `frontend/src/components/assistant/CarteDonnees.tsx`, `frontend/src/components/assistant/AssistantPanel.tsx`, `frontend/src/components/assistant/Relances.tsx` (supprimé), `frontend/src/api/agentApi.ts`, `frontend/src/api/relancesApi.ts`
+- **Décisions & justifications** :
+  - L'assistant lit la même route que la page : mêmes locataires, mêmes montants, même historique. Son propre calcul et ses messages dans la conversation sont supprimés, avec la route d'enregistrement qui leur servait.
+  - Le lien ne contient que des numéros de locataires. La page recalcule tout : un lien de la veille reste juste, et un locataire d'une autre agence est ignoré.
+  - Un locataire à vérifier ou relancé depuis moins de 3 jours reste décoché, même s'il est demandé par son nom.
+  - Les anciennes cartes de relance des conversations renvoient à la page, sans leur montant devenu incertain.
+- **Problèmes rencontrés** : le modèle annonçait parfois une sélection prête alors qu'il n'y en avait aucune. Le code refuse maintenant cette phrase s'il n'existe pas de lien vers la page, et prend la bonne liste quand un locataire demandé n'est pas en retard mais doit payer bientôt.
+- **Limites** : l'assistant ne prépare plus de relance pour un mois passé précis ; les mois précédents impayés sont réclamés ensemble.
+- **Remplace / modifie** : T-156 et T-157 (relances dans la conversation), complète T-159
