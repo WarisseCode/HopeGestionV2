@@ -2760,3 +2760,13 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : Proposition, à valider : Meta en direct plutôt que Twilio (moins cher), un seul numéro HopeGestion pour l'essai, envoi au clic avant l'automatique, accord du locataire obligatoire. WhatsApp interdit le recouvrement de dettes : seuls les rappels de paiement factuels passeront par ce canal.
 - **Problèmes rencontrés** : Les pages officielles (Meta, Twilio, loi béninoise) n'étaient pas accessibles directement ; les informations viennent de résultats de recherche et les points incertains sont signalés. Constat dans le code : `WhatsAppService.ts` annonce un envoi réussi quand il n'est pas configuré.
 - **Remplace / modifie** : Complète T-159 et T-161
+
+### T-163 : Accord des locataires pour les rappels WhatsApp (étape 4A)
+- **Date** : 2026-12-28
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : La fiche du locataire (onglet Profil) permet d'enregistrer son accord ou son refus de recevoir ses rappels par WhatsApp, avec la phrase à faire accepter, le moyen, la date et l'historique. La page Relances compte les accords et retire des envois WhatsApp ceux qui ont refusé ; la liste des locataires a un filtre « Accord WhatsApp ». Aucun message n'est envoyé automatiquement à ce stade.
+- **Fichiers touchés** : `backend/services/AccordWhatsAppService.ts`, `backend/routes/locataireRoutes.ts`, `backend/scripts/runMigrations.ts` (079), `backend/tests/routes/locataire.accordsWhatsapp.test.ts`, `frontend/src/api/accordsWhatsAppApi.ts`, `frontend/src/components/locataires/AccordWhatsApp.tsx`, `frontend/src/pages/{LocataireDetails,Locataires,Relances}.tsx`, `frontend/src/i18n/locales/{fr,en}.json`, `docs/suivi/PLAN_WHATSAPP_AUTOMATIQUE.md`
+- **Décisions & justifications** : Registre en ajout seul (table `accords_whatsapp`) plutôt qu'une case oui/non, car l'accord doit pouvoir être prouvé. Un accord vaut pour un numéro : s'il change, il est à redemander. Un refus vaut pour la personne et s'enregistre toujours. L'accord oral n'est pas proposé, faute de preuve. L'envoi manuel reste possible sans accord, comme avant, sauf refus. Les états sont lus par une adresse séparée : en cas de panne, la liste et les relances fonctionnent comme avant.
+- **Problèmes rencontrés** : Un contrôle a échoué parce que les essais enchaînés avaient atteint la limite de requêtes du serveur d'essai ; repassé avec succès après redémarrage. La réponse STOP n'est pas encore lue automatiquement (étape 4B) : le gestionnaire enregistre le refus lui-même.
+- **Remplace / modifie** : Complète T-159 et T-162

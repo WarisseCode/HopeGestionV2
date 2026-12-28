@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef, forwardRef } 
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCreateFromUrl, withCreateAction } from '../hooks/useCreateFromUrl';
 import { getLocataires, createLocataire, deleteLocataire, getLocataireDetails } from '../api/locataireApi';
+import { etatsAccords, type EtatAccord } from '../api/accordsWhatsAppApi';
 import { getProprietaires } from '../api/accountApi';
 import { getSubscriptionStatus } from '../api/subscriptionApi';
 import type { Locataire } from '../api/locataireApi';
@@ -237,6 +238,10 @@ const Locataires: React.FC = () => {
   const navigate    = useNavigate();
   const [searchParams] = useSearchParams();
 
+  // États d'accord WhatsApp, à part de la liste : sans eux, seul leur filtre disparaît.
+  const [accords, setAccords] = useState<Record<number, EtatAccord> | null>(null);
+  useEffect(() => { etatsAccords().then(r => setAccords(r.etats)).catch(() => setAccords(null)); }, []);
+
   // Filtres construits dans le composant pour être traduisibles (dépendent de t).
   const LOCATAIRE_FILTERS: FilterConfig[] = useMemo(() => [
     {
@@ -255,13 +260,23 @@ const Locataires: React.FC = () => {
         { value: 'late', label: t('tenants.payLate') },
       ],
     },
-  ], [t]);
+    ...(accords ? [{
+      id: 'accordWhatsApp',
+      type: 'select' as const,
+      label: t('tenants.filterAccord'),
+      options: [
+        { value: 'accord', label: t('tenants.accordOui') },
+        { value: 'a_recueillir', label: t('tenants.accordARecueillir') },
+        { value: 'refus', label: t('tenants.accordRefus') },
+      ],
+    }] : []),
+  ], [t, accords]);
 
   // L'ancien onglet « Affectations » n'était qu'un renvoi vers les baux : ?tab=affectation retombe sur les locataires
   const [activeTab,   setActiveTab]   = useState<'locataires' | 'acheteurs'>(
     searchParams.get('tab') === 'acheteurs' ? 'acheteurs' : 'locataires'
   );
-  const [showFilters, setShowFilters] = useState(false);
+  const [showFilters, setShowFilters] = useState(searchParams.get('accord') === 'a_recueillir');
   const [group,       setGroup]       = useState<Group>('all');
   const [sortKey,     setSortKey]     = useState<SortKey>('late');
   const [rentModalFor, setRentModalFor] = useState<Locataire | null>(null);
@@ -279,7 +294,10 @@ const Locataires: React.FC = () => {
   const [subscriptionStatus, setSubscriptionStatus] = useState<SubscriptionStatus | null>(null);
   const [proprietaires, setProprietaires] = useState<any[]>([]);
   const [searchQuery,   setSearchQuery]   = useState('');
-  const [filterValues,  setFilterValues]  = useState<FilterValues>({});
+  const [filterValues,  setFilterValues]  = useState<FilterValues>(
+    // Lien « Voir les accords à recueillir » de la page Relances
+    searchParams.get('accord') === 'a_recueillir' ? { accordWhatsApp: 'a_recueillir' } : {}
+  );
   const [currentPage,   setCurrentPage]   = useState(1);
   const [showModal,     setShowModal]     = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -343,12 +361,18 @@ const Locataires: React.FC = () => {
       const selected = filterValues.paymentStatus as string[];
       if (selected.length > 0 && !selected.includes((person as any).payment_status || 'unknown')) return false;
     }
+    if (filterValues.accordWhatsApp && accords) {
+      const etat = accords[person.id] ?? 'aucun';
+      // Un numéro changé rend l'accord caduc : il est à recueillir de nouveau.
+      const groupe = etat === 'accord' || etat === 'refus' ? etat : 'a_recueillir';
+      if (groupe !== filterValues.accordWhatsApp) return false;
+    }
     return true;
   }).sort((a, b) => {
     if (sortKey === 'name') return fullName(a).localeCompare(fullName(b), 'fr');
     if (sortKey === 'recent') return b.id - a.id;
     return SITUATION_RANK[situationOf(a)] - SITUATION_RANK[situationOf(b)] || fullName(a).localeCompare(fullName(b), 'fr');
-  }), [currentList, searchQuery, filterValues, group, sortKey]);
+  }), [currentList, searchQuery, filterValues, group, sortKey, accords]);
 
   // Compteurs des filtres rapides : sur toute la liste de l'onglet, indépendamment de la recherche
   const groupCounts = useMemo(() => {

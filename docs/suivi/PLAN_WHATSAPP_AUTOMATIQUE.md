@@ -101,7 +101,7 @@ Les locataires déjà enregistrés n'ont **pas** donné cet accord : il faut le 
 
 | Étape | Contenu | Terminé quand |
 |---|---|---|
-| 4A. Accord | Case d'accord sur la fiche du locataire (date, auteur, moyen), retrait possible, filtre sur la page Relances | On sait qui peut être contacté. Utile même sans Meta |
+| 4A. Accord (fait, T-163) | Case d'accord sur la fiche du locataire (date, auteur, moyen), retrait possible, filtre sur la page Relances | On sait qui peut être contacté. Utile même sans Meta |
 | 4B. Envoi au clic | Bouton « Envoyer par WhatsApp (n) », modèles validés, états réels reçus de Meta, STOP pris en compte, plafonds par agence et pour la plateforme | Un essai réel réussit sur nos propres numéros, puis avec 2 ou 3 agences |
 | 4C. Automatique à 8 h | Même calendrier que les notifications, réglage par agence désactivé par défaut, arrêt d'urgence dans le panel admin | Un mois d'essai sans plainte ni blocage |
 | 4D. Un numéro par agence | Raccordement par l'agence elle-même | Seulement si la demande existe |

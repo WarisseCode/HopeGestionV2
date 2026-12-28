@@ -10,7 +10,8 @@ import permissions from '../middleware/permissionMiddleware';
 import { tenantGuard } from '../middleware/tenantGuard';
 import { validate } from '../middleware/validate';
 // Filtre d'isolation par propriétaire : version unique et testée (utils/ownerScope.ts).
-import { scopeByOwner } from '../utils/ownerScope';
+import { getEffectiveOwnerIds, scopeByOwner } from '../utils/ownerScope';
+import { enregistrerAccord, etatsAccords, lireAccords, MOYENS } from '../services/AccordWhatsAppService';
 
 const router = express.Router();
 
@@ -191,6 +192,54 @@ router.get('/:id/relances', protect, permissions.canRead('locataires'), tenantGu
         res.json({ relances: r.rows });
     } catch (error) {
         console.error('Error fetching tenant reminders:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// ── Accord pour les rappels WhatsApp ───
+const accordRules = [
+    ...tenantIdParam,
+    body('accord').isBoolean({ strict: true }).withMessage('Réponse invalide'),
+    body('moyen').if(body('accord').equals('true')).isIn([...MOYENS]).withMessage("Indiquez comment l'accord a été donné"),
+    // Un jour de marge : le Bénin est en avance d'une heure sur le serveur.
+    body('recueilli_le').if(body('accord').equals('true')).isISO8601({ strict: true }).isLength({ min: 10, max: 10 }).withMessage('Date invalide').bail()
+        .custom((d: string) => d >= '2000-01-01' && Date.parse(d) <= Date.now() + 86_400_000).withMessage("La date de l'accord ne peut pas être dans le futur"),
+    body('telephone').if(body('accord').equals('true')).isString().isLength({ min: 1, max: 20 }).withMessage('Numéro invalide'),
+];
+
+// GET /api/locataires/accords-whatsapp - État de chaque locataire. Avant « /:id », qui la capterait.
+router.get('/accords-whatsapp', protect, permissions.canRead('locataires'), tenantGuard, async (req: any, res: Response) => {
+    try {
+        res.json({ etats: await etatsAccords(req.dbClient, getEffectiveOwnerIds(req)) });
+    } catch (error) {
+        console.error('Error fetching WhatsApp consents:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// GET /api/locataires/:id/accords-whatsapp - État et registre d'un locataire
+router.get('/:id/accords-whatsapp', protect, permissions.canRead('locataires'), tenantGuard, validate(tenantIdParam), async (req: any, res: Response) => {
+    try {
+        const r = await lireAccords(req.dbClient, getEffectiveOwnerIds(req), Number(req.params.id));
+        if (!r) return res.status(404).json({ message: 'Locataire introuvable ou accès refusé.' });
+        res.json(r);
+    } catch (error) {
+        console.error('Error fetching WhatsApp consent:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// POST /api/locataires/:id/accords-whatsapp - Accord ou refus : une ligne de plus, jamais de modification.
+router.post('/:id/accords-whatsapp', protect, permissions.canWrite('locataires'), tenantGuard, validate(accordRules), async (req: any, res: Response) => {
+    try {
+        const { accord, moyen, recueilli_le, telephone } = req.body;
+        const r = await enregistrerAccord(req.dbClient, getEffectiveOwnerIds(req), Number(req.params.id), req.userId,
+            accord ? { accord, moyen, recueilli_le, telephone } : { accord: false });
+        if (!r) return res.status(404).json({ message: 'Locataire introuvable ou accès refusé.' });
+        if (r === 'numero') return res.status(409).json({ message: 'Le numéro de la fiche est invalide ou vient de changer. Rechargez la page puis vérifiez-le.' });
+        res.status(201).json({ message: accord ? 'Accord enregistré' : 'Refus enregistré' });
+    } catch (error) {
+        console.error('Error saving WhatsApp consent:', error);
         res.status(500).json({ message: 'Erreur serveur' });
     }
 });

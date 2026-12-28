@@ -13,6 +13,7 @@ import {
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Modal from '../components/ui/Modal';
+import AccordWhatsApp from '../components/locataires/AccordWhatsApp';
 import HistoriqueRelances from '../components/locataires/HistoriqueRelances';
 import LocataireForm from '../components/locataires/LocataireForm';
 import { motion } from 'framer-motion';
@@ -240,6 +241,9 @@ const LocataireDetails: React.FC = () => {
 
             {/* Colonne Secondaire (Finances & Pièce d'identité) */}
             <div className="lg:col-span-1 space-y-6">
+              {/* `key` : l'accord dépend du numéro, on relit l'état si la fiche change. */}
+              <AccordWhatsApp key={`${locataire.id}:${locataire.telephone_principal}`} locataireId={locataire.id} peutModifier={canWrite} />
+
               <Card className="p-6">
                 <h3 className="font-bold text-base-content/90 mb-4 flex items-center gap-2"><Wallet size={18} /> Finances</h3>
                 <div className="space-y-3 text-sm">

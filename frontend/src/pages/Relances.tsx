@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Bell, CheckCircle, ChevronDown, MessageCircle, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { dernieresRelances, locatairesARelancer, relancer, type LocataireARelancer, type RelanceFaite, type TypeRelance } from '../api/relancesApi';
+import { etatsAccords, type EtatAccord } from '../api/accordsWhatsAppApi';
 import { formatDateHeure, dateEcheance } from '../utils/relances';
 import { useUser } from '../contexts/UserContext';
 import FileWhatsApp from '../components/relances/FileWhatsApp';
@@ -19,8 +20,8 @@ const fcfa = (n: number) => `${n.toLocaleString('fr-FR')} FCFA`;
 const pluriel = (n: number, mot: string) => `${n} ${mot}${n > 1 ? 's' : ''}`;
 const quand = (j: number) => j < 0 ? `${pluriel(-j, 'jour')} de retard` : j === 0 ? "à payer aujourd'hui" : `dans ${pluriel(j, 'jour')}`;
 
-interface LigneProps { l: LocataireARelancer; coche: boolean; derniere?: RelanceFaite; onCocher: () => void }
-const Ligne: React.FC<LigneProps> = ({ l, coche, derniere, onCocher }) => {
+interface LigneProps { l: LocataireARelancer; coche: boolean; derniere?: RelanceFaite; accord?: EtatAccord; onCocher: () => void }
+const Ligne: React.FC<LigneProps> = ({ l, coche, derniere, accord, onCocher }) => {
   const [ouvert, setOuvert] = useState(false);
   return (
     <li className="px-3 sm:px-4 py-2">
@@ -45,7 +46,8 @@ const Ligne: React.FC<LigneProps> = ({ l, coche, derniere, onCocher }) => {
       <div className="pl-12 pb-1 text-sm space-y-0.5 break-words">
         {l.a_verifier && <p className="font-medium">À vérifier : {l.a_verifier}.</p>}
         {derniere && <p>Dernière relance : {formatDateHeure(derniere.created_at)}, par {derniere.canal === 'notification' ? 'notification' : 'WhatsApp'}</p>}
-        {!l.compte && <p className="text-base-content/70">Pas de compte HopeGestion : WhatsApp seulement.</p>}
+        {accord === 'refus' && <p className="font-medium">Ne veut pas de WhatsApp : {l.compte ? 'notification seulement' : 'appelez-le ou passez le voir'}.</p>}
+        {!l.compte && accord !== 'refus' && <p className="text-base-content/70">Pas de compte HopeGestion : WhatsApp seulement.</p>}
         {!l.telephone && <p className="text-base-content/70">Numéro absent ou invalide. <Link to={`/dashboard/locataires/${l.tenant_id}`} className="link link-primary">Corriger la fiche</Link></p>}
         {ouvert && (
           <div className="pt-2 space-y-3">
@@ -80,6 +82,8 @@ const Ecran: React.FC<EcranProps> = ({ selection, avecPrecedents, onToutVoir }) 
   const { user } = useUser();
   const [liste, setListe] = useState<LocataireARelancer[] | null>(null);
   const [faites, setFaites] = useState<Record<number, RelanceFaite>>({});
+  // null : états non chargés. La page marche alors comme avant, sans parler d'accord.
+  const [accords, setAccords] = useState<Record<number, EtatAccord> | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [onglet, setOnglet] = useState<TypeRelance>(selection?.type ?? 'retard');
   const [precedents, setPrecedents] = useState(avecPrecedents);
@@ -93,8 +97,8 @@ const Ecran: React.FC<EcranProps> = ({ selection, avecPrecedents, onToutVoir }) 
   const charger = useCallback(async (avant: boolean) => {
     try {
       // L'historique est une information d'appoint : la page reste utilisable sans lui.
-      const [r, h] = await Promise.all([locatairesARelancer(avant), dernieresRelances().catch(() => ({ relances: [] }))]);
-      setListe(r.relances); setFaites(Object.fromEntries(h.relances.map(x => [x.tenant_id, x]))); setErreur(null); setOuvertLe(Date.now());
+      const [r, h, a] = await Promise.all([locatairesARelancer(avant), dernieresRelances().catch(() => ({ relances: [] })), etatsAccords().catch(() => null)]);
+      setListe(r.relances); setFaites(Object.fromEntries(h.relances.map(x => [x.tenant_id, x]))); setAccords(a?.etats ?? null); setErreur(null); setOuvertLe(Date.now());
     } catch (e) { setErreur((e as Error)?.message || 'Les relances ne se chargent pas.'); }
   }, []);
   useEffect(() => { charger(precedents); }, [charger, precedents]);
@@ -111,7 +115,8 @@ const Ecran: React.FC<EcranProps> = ({ selection, avecPrecedents, onToutVoir }) 
   };
   const estCoche = (l: LocataireARelancer) => choix[cle(l)] ?? parDefaut(l);
   const coches = visibles.filter(estCoche);
-  const aNotifier = coches.filter(l => l.compte), aEcrire = coches.filter(l => l.telephone);
+  const aNotifier = coches.filter(l => l.compte), aEcrire = coches.filter(l => l.telephone && accords?.[l.tenant_id] !== 'refus');
+  const avecAccord = visibles.filter(l => accords?.[l.tenant_id] === 'accord').length;
   const tous = visibles.length > 0 && coches.length === visibles.length;
 
   const notifier = async () => {
@@ -181,8 +186,14 @@ const Ecran: React.FC<EcranProps> = ({ selection, avecPrecedents, onToutVoir }) 
               <button type="button" disabled={!aEcrire.length} onClick={() => setFile(aEcrire)} className="btn btn-outline min-h-11 px-3 flex-1 sm:flex-none whitespace-nowrap"><MessageCircle size={17} aria-hidden="true" /> WhatsApp ({aEcrire.length})</button>
               </div>
             </div>
+            {accords && (
+              <p className="px-4 py-2 border-b border-base-200 text-sm text-base-content/80">
+                Accord WhatsApp enregistré : {avecAccord} sur {visibles.length}.{' '}
+                {avecAccord < visibles.length && <Link to="/dashboard/locataires?accord=a_recueillir" className="link link-primary inline-block py-1">Voir les accords à recueillir</Link>}
+              </p>
+            )}
             <ul className="divide-y divide-base-200">
-              {visibles.map(l => <Ligne key={cle(l)} l={l} coche={estCoche(l)} derniere={faites[l.tenant_id]} onCocher={() => setChoix(c => ({ ...c, [cle(l)]: !estCoche(l) }))} />)}
+              {visibles.map(l => <Ligne key={cle(l)} l={l} coche={estCoche(l)} derniere={faites[l.tenant_id]} accord={accords?.[l.tenant_id]} onCocher={() => setChoix(c => ({ ...c, [cle(l)]: !estCoche(l) }))} />)}
             </ul>
           </section>
         )}
@@ -193,7 +204,7 @@ const Ecran: React.FC<EcranProps> = ({ selection, avecPrecedents, onToutVoir }) 
           <ul className="max-h-64 overflow-y-auto divide-y divide-base-200 border border-base-300 rounded-xl text-sm">
             {aNotifier.map(l => <li key={cle(l)} className="px-3 py-2.5"><p className="font-semibold">{l.nom}</p><p className="text-base-content/80">{l.notification}</p></li>)}
           </ul>
-          {coches.length > aNotifier.length && <p className="text-sm">Sans compte, à prévenir par WhatsApp : {coches.filter(l => !l.compte).map(l => l.nom).join(', ')}.</p>}
+          {coches.length > aNotifier.length && <p className="text-sm">Sans compte, à prévenir autrement : {coches.filter(l => !l.compte).map(l => l.nom).join(', ')}.</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => setConfirmer(false)} disabled={envoi} className="btn btn-outline min-h-11">Annuler</button>
             <button type="button" onClick={notifier} disabled={envoi || !aNotifier.length} className="btn btn-primary min-h-11">{envoi ? 'Envoi en cours' : 'Envoyer'}</button>
