@@ -99,8 +99,19 @@ export const getRole  = () => localStorage.getItem('userRole');
 // simultanées feraient échouer la seconde, qui effacerait une session pourtant valable.
 let renouvellement: Promise<string | null> | null = null;
 export function refreshAccessToken(): Promise<string | null> {
-    renouvellement ??= demanderNouveauJeton().finally(() => { renouvellement = null; });
+    renouvellement ??= renouvelerUnSeulOnglet().finally(() => { renouvellement = null; });
     return renouvellement;
+}
+
+// Même règle entre onglets : le second attend, puis reprend le jeton obtenu par le premier. Sans cela,
+// il présentait un cookie déjà utilisé et effaçait la session commune.
+async function renouvelerUnSeulOnglet(): Promise<string | null> {
+    const avant = getToken();
+    if (!navigator.locks) return demanderNouveauJeton(); // navigateurs anciens
+    return await navigator.locks.request('hopegestion-session', () => {
+        const actuel = getToken();
+        return actuel && actuel !== avant ? actuel : demanderNouveauJeton();
+    });
 }
 
 async function demanderNouveauJeton(): Promise<string | null> {

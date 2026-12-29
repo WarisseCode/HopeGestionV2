@@ -2792,10 +2792,20 @@ Mis à jour automatiquement après chaque tâche.
 
 ### T-166 : Modifier et dupliquer une dépense
 - **Date** : 2026-12-29
-- **Statut** : Terminée
+- **Statut** : Modifiée (voir T-167)
 - **Type** : Fonctionnalité
 - **Description** : Chaque dépense peut être modifiée (tous les champs, justificatif gardé, remplacé ou retiré) ou dupliquée (date du jour, sans justificatif), en plus d'être supprimée. Sur téléphone, le tableau est remplacé par des fiches. L'immeuble concerné est affiché.
 - **Fichiers touchés** : `backend/routes/expenseRoutes.ts`, `backend/tests/routes/expense.modification.test.ts` (nouveau), `backend/tests/routes/expense.test.ts`, `frontend/src/pages/finance/FinanceExpenses.tsx`, `frontend/src/components/finance/ChampCategorie.tsx`, `frontend/src/api/financeApi.ts`
 - **Décisions & justifications** : `PUT /api/expenses/:id` avec les mêmes contrôles que la création. Une catégorie inchangée garde son effet fiscal d'origine. Le lot saisi depuis le mobile, absent du formulaire du site, est gardé tant que l'immeuble ne change pas. Changer de propriétaire déplace la ligne (même numéro, même transaction), car les règles de la base ne voient qu'un propriétaire à la fois. L'immeuble ou le lot choisi doit appartenir au compte, vérifié aussi dans le code et plus seulement par la base. Un propriétaire, qui consulte seulement, ne voit plus de boutons que le serveur lui refusait.
 - **Problèmes rencontrés** : la suppression annonçait « Supprimé » même quand le serveur refusait : corrigé, et la confirmation rappelle la catégorie, le montant et la date. L'ancien fichier d'un justificatif remplacé reste sur le serveur. L'application mobile n'a pas encore ces actions.
 - **Remplace / modifie** : Aucune
+
+### T-167 : Session renouvelée sur toutes les pages
+- **Date** : 2026-12-29
+- **Statut** : Terminée
+- **Type** : Correction
+- **Description** : Après 15 minutes sans renouvellement, la liste des dépenses (et toute page appelant `fetch` directement) recevait des erreurs 401 et restait vide. Tout appel refusé pour session expirée renouvelle maintenant la session et est relancé une fois ; si elle est vraiment terminée, retour à la page de connexion. Corrige aussi T-166 : sur téléphone, le tableau des dépenses restait affiché sous les fiches.
+- **Fichiers touchés** : `frontend/src/utils/sessionFetch.ts` (nouveau), `frontend/src/main.tsx`, `frontend/src/utils/apiUtils.ts`, `frontend/src/api/authApi.ts`, `frontend/src/api/documentApi.ts`, `frontend/src/api/quittanceApi.ts`, `frontend/src/pages/finance/FinanceExpenses.tsx`
+- **Décisions & justifications** : `window.fetch` est complété une seule fois au démarrage plutôt que de modifier environ 150 appels, où le prochain oubli aurait recréé la panne. `apiCall` garde son propre traitement avec le `fetch` d'origine. Les documents passent par axios : même règle, par un intercepteur. Relancer un enregistrement ne crée pas de doublon, car le 401 est renvoyé avant tout traitement. Une coupure réseau pendant le renouvellement ne déconnecte pas.
+- **Problèmes rencontrés** : deux onglets renouvelant en même temps effaçaient la session commune (le cookie ne sert qu'une fois) : un verrou entre onglets (`navigator.locks`) l'évite. Panne reproduite avec des jetons de 6 secondes avant la correction.
+- **Remplace / modifie** : T-166 (affichage sur téléphone)

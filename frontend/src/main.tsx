@@ -13,6 +13,10 @@ import ErrorBoundary from './components/ErrorBoundary';
 import './i18n'; // Initialise le moteur i18n avant le rendu de l'app
 import './index.css';
 import { prefetchDashboardRoute } from './utils/routePrefetch';
+import { installerSessionFetch } from './utils/sessionFetch';
+
+// Avant tout appel au serveur : une session expirée est renouvelée partout (voir utils/sessionFetch.ts)
+installerSessionFetch();
 
 // Avant le premier rendu : lance le téléchargement du code de la mise en page et de la page
 // demandée, en parallèle des vérifications et du profil (voir utils/routePrefetch.ts)
