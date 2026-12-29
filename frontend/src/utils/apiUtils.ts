@@ -7,6 +7,21 @@ let isRefreshing = false;
 let redirectionLancee = false;
 let refreshQueue: Array<(token: string | null) => void> = [];
 
+// fetch d'origine : apiCall gère lui-même le renouvellement. Avec la version de sessionFetch.ts, installée
+// après le chargement de ce fichier, chaque session expirée serait renouvelée deux fois.
+const fetchDirect = window.fetch.bind(window);
+
+/** Session terminée : retour à la connexion depuis un espace connecté, à l'accueil ailleurs. */
+export function allerConnexion(pageDepart: string): void {
+    // L'accueil n'expliquait pas pourquoi on y revenait.
+    const cible = /^\/(dashboard|admin)(\/|$)/.test(pageDepart) ? '/login' : '/';
+    // Une seule fois : plusieurs appels refusés ensemble rechargeaient la page en série
+    if (!redirectionLancee && window.location.pathname !== cible) {
+        redirectionLancee = true; // remis à zéro par le chargement de la page
+        window.location.href = cible;
+    }
+}
+
 function processQueue(newToken: string | null) {
     refreshQueue.forEach(resolve => resolve(newToken));
     refreshQueue = [];
@@ -34,7 +49,7 @@ export async function apiCall<T>(
             headers['Authorization'] = `Bearer ${token}`;
         }
 
-        return fetch(url, { ...options, headers });
+        return fetchDirect(url, { ...options, headers });
     };
 
     try {
@@ -59,14 +74,7 @@ export async function apiCall<T>(
                     processQueue(newToken);
 
                     if (!newToken) {
-                        // Session expirée : depuis un espace connecté, on va à la page de connexion
-                        // (l'accueil n'expliquait pas pourquoi on y revenait) ; ailleurs, à l'accueil.
-                        const cible = /^\/(dashboard|admin)(\/|$)/.test(pageDepart) ? '/login' : '/';
-                        // Une seule fois : plusieurs appels refusés ensemble rechargeaient la page en série
-                        if (!redirectionLancee && window.location.pathname !== cible) {
-                            redirectionLancee = true; // remis à zéro par le chargement de la page
-                            window.location.href = cible;
-                        }
+                        allerConnexion(pageDepart);
                         throw new Error('Session expirée. Veuillez vous reconnecter.');
                     }
 

@@ -1,6 +1,24 @@
-import axios from 'axios';
+import axiosBase, { type InternalAxiosRequestConfig } from 'axios';
+import { refreshAccessToken } from './authApi';
+import { allerConnexion } from '../utils/apiUtils';
 
 import { API_URL } from '../config';
+
+// axios n'utilise pas fetch : même renouvellement de session que utils/sessionFetch.ts, une seule fois par appel.
+const axios = axiosBase.create();
+axios.interceptors.response.use(undefined, async erreur => {
+    const appel = erreur.config as (InternalAxiosRequestConfig & { relance?: boolean }) | undefined;
+    if (erreur.response?.status !== 401 || !appel || appel.relance) throw erreur;
+    const pageDepart = window.location.pathname;
+    const jeton = await refreshAccessToken();
+    if (!jeton) {
+        if (!getToken()) allerConnexion(pageDepart);
+        throw erreur;
+    }
+    appel.relance = true;
+    appel.headers.set('Authorization', `Bearer ${jeton}`);
+    return axios(appel);
+});
 
 const getToken = () => localStorage.getItem('userToken');
 

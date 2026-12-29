@@ -1,6 +1,6 @@
 // frontend/src/api/quittanceApi.ts
 // API des quittances générées manuellement (persistées côté backend).
-import { getToken, refreshAccessToken } from './authApi';
+import { getToken } from './authApi';
 import { API_URL } from '../config';
 import { apiCall } from '../utils/apiUtils';
 import { saveBlob } from '../utils/saveBlob';
@@ -19,16 +19,11 @@ export interface IdentiteAgence {
 export type ModePdf = 'preview' | 'download';
 
 async function chargerPdf(chemin: string, corps?: unknown): Promise<{ blob: Blob; nom: string }> {
-    const demander = (token: string | null) => fetch(`${API_URL}/quittances${chemin}`, {
+    const res = await fetch(`${API_URL}/quittances${chemin}`, {
         method: corps ? 'POST' : 'GET',
-        headers: { Authorization: `Bearer ${token}`, ...(corps ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Authorization: `Bearer ${getToken()}`, ...(corps ? { 'Content-Type': 'application/json' } : {}) },
         body: corps ? JSON.stringify(corps) : undefined,
     });
-    let res = await demander(getToken());
-    if (res.status === 401) {
-        const nouveau = await refreshAccessToken();
-        if (nouveau) res = await demander(nouveau);
-    }
     if (!res.ok) {
         const e = await res.json().catch(() => ({}));
         throw new Error(e.message || e.errors?.[0]?.msg || "Le document n'a pas pu être créé");

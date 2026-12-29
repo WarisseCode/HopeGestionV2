@@ -320,7 +320,9 @@ const FinanceExpenses: React.FC = () => {
                         </li>
                     ))}
                 </ul>
-                <table className="hidden md:table table w-full text-left">
+                {/* Masqué par un bloc : la classe « table » de daisyUI annule « hidden » posée sur le tableau lui-même. */}
+                <div className="hidden md:block">
+                <table className="table w-full text-left">
                     <thead className="bg-base-200">
                         <tr>
                             <th className="p-4">Date</th>
@@ -359,6 +361,7 @@ const FinanceExpenses: React.FC = () => {
                         )}
                     </tbody>
                 </table>
+                </div>
             </Card>
         </div>
     );
