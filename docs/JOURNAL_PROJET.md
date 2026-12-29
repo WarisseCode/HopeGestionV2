@@ -2770,3 +2770,13 @@ Mis à jour automatiquement après chaque tâche.
 - **Décisions & justifications** : Registre en ajout seul (table `accords_whatsapp`) plutôt qu'une case oui/non, car l'accord doit pouvoir être prouvé. Un accord vaut pour un numéro : s'il change, il est à redemander. Un refus vaut pour la personne et s'enregistre toujours. L'accord oral n'est pas proposé, faute de preuve. L'envoi manuel reste possible sans accord, comme avant, sauf refus. Les états sont lus par une adresse séparée : en cas de panne, la liste et les relances fonctionnent comme avant.
 - **Problèmes rencontrés** : Un contrôle a échoué parce que les essais enchaînés avaient atteint la limite de requêtes du serveur d'essai ; repassé avec succès après redémarrage. La réponse STOP n'est pas encore lue automatiquement (étape 4B) : le gestionnaire enregistre le refus lui-même.
 - **Remplace / modifie** : Complète T-159 et T-162
+
+### T-164 : Catégories de dépenses propres à chaque agence
+- **Date** : 2026-12-29
+- **Statut** : Terminée
+- **Type** : Fonctionnalité
+- **Description** : Dans « Nouvelle Dépense », l'utilisateur peut ajouter sa propre catégorie sans quitter le formulaire, dire si elle est déductible dans le rapport fiscal, puis la retirer via « Gérer mes catégories ». Elle est proposée ensuite pour tous les propriétaires du compte. « Assurance PNO », propre au marché français, n'est plus proposée.
+- **Fichiers touchés** : `backend/scripts/runMigrations.ts` (080), `backend/routes/expenseRoutes.ts`, `backend/routes/taxRoutes.ts`, `backend/tests/routes/expense.categories.test.ts`, `frontend/src/components/finance/ChampCategorie.tsx`, `frontend/src/pages/finance/FinanceExpenses.tsx`, `frontend/src/api/financeApi.ts`
+- **Décisions & justifications** : Table séparée `expense_categories_perso`, une ligne par propriétaire : la liste du système est commune à toutes les agences, y écrire aurait montré les catégories des unes aux autres et doublé des lignes dans les rapports. La dépense mémorise le choix fiscal au moment de la saisie : retirer une catégorie ne change donc pas les rapports passés. « Assurance PNO » est masquée, pas supprimée : les dépenses qui l'utilisent restent valables et déductibles. Par défaut, une nouvelle catégorie n'est pas déductible, pour ne pas réduire la base imposable par erreur.
+- **Problèmes rencontrés** : L'application mobile lit la même liste et exige un identifiant entier : les catégories de l'agence y portent un identifiant négatif pour ne pas se confondre avec celles du système.
+- **Remplace / modifie** : Aucune

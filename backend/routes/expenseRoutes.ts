@@ -14,7 +14,7 @@ import { validate } from '../middleware/validate';
 import { uploadToSpaces } from '../services/spacesUploadService';
 import { cache } from '../utils/cache';
 // Filtre d'isolation par propriétaire : version unique et testée (utils/ownerScope.ts).
-import { scopeExpenseByOwner } from '../utils/ownerScope';
+import { getValidOwnerIds, scopeExpenseByOwner } from '../utils/ownerScope';
 
 // Champs multipart (parsés par multer) : montant > 0, date et catégorie requis.
 const expenseCreateRules = [
@@ -26,6 +26,11 @@ const expenseCreateRules = [
     body('owner_id').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1 }).withMessage('owner_id invalide'),
     body('description').optional({ nullable: true }).isString().isLength({ max: 1000 }).withMessage('Description trop longue'),
     body('supplier_name').optional({ nullable: true }).isString().isLength({ max: 200 }).withMessage('Fournisseur invalide'),
+];
+const categoryCreateRules = [
+    body('name').isString().withMessage('Nom invalide').bail().customSanitizer((v: string) => v.trim().replace(/\s+/g, ' '))
+        .isLength({ min: 2, max: 60 }).withMessage('Le nom doit contenir entre 2 et 60 caractères'),
+    body('is_deductible').isBoolean({ strict: true }).withMessage('Valeur invalide'),
 ];
 const expenseIdParam = [param('id').isInt({ min: 1 }).withMessage('Identifiant invalide')];
 
@@ -91,14 +96,63 @@ router.get('/', permissions.canRead('finance'), async (req: AuthenticatedRequest
     }
 });
 
-// GET /api/expenses/categories - List categories
+// GET /api/expenses/categories - Catégories du système, plus celles de l'agence
 router.get('/categories', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const dbClient = (req as any).dbClient;
-        const result = await dbClient.query('SELECT * FROM expense_categories ORDER BY name');
-        res.json(result.rows);
+        // id négatif pour les catégories de l'agence : les deux tables ont leurs propres numéros, et
+        // l'application mobile lit cette même liste. Une catégorie existe une fois par propriétaire :
+        // on la regroupe par nom.
+        const result = await dbClient.query(`
+            SELECT id, name, is_deductible, FALSE AS perso FROM expense_categories WHERE NOT masquee
+            UNION ALL
+            SELECT -MIN(id), MIN(name), bool_and(is_deductible), TRUE FROM expense_categories_perso
+             WHERE owner_id = ANY($1::int[]) GROUP BY lower(name)
+            ORDER BY name`, [getValidOwnerIds(req)]);
+        // « Autre » ferme la liste.
+        res.json([...result.rows.filter((c: any) => c.name !== 'Autre'), ...result.rows.filter((c: any) => c.name === 'Autre')]);
     } catch (error) {
         console.error('Error fetching expense categories:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// POST /api/expenses/categories - Ajouter une catégorie, valable pour tous les propriétaires du compte
+router.post('/categories', permissions.canWrite('finance'), validate(categoryCreateRules), async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const dbClient = (req as any).dbClient;
+        const ownerIds = getValidOwnerIds(req);
+        const { name, is_deductible } = req.body;
+        if (ownerIds.length === 0) return res.status(422).json({ message: "Ajoutez d'abord un propriétaire à votre compte." });
+        const existe = await dbClient.query(`
+            SELECT name FROM expense_categories WHERE NOT masquee AND lower(name) = lower($1::varchar)
+            UNION ALL
+            SELECT name FROM expense_categories_perso WHERE owner_id = ANY($2::int[]) AND lower(name) = lower($1::varchar) LIMIT 1`, [name, ownerIds]);
+        if (existe.rows.length) return res.status(409).json({ message: `La catégorie « ${existe.rows[0].name} » existe déjà.` });
+        const r = await dbClient.query(`
+            INSERT INTO expense_categories_perso (owner_id, user_id, name, is_deductible)
+            SELECT o, $2::int, $3::varchar, $4::boolean FROM unnest($1::int[]) o
+            ON CONFLICT DO NOTHING RETURNING id`, [ownerIds, req.userId, name, is_deductible]);
+        // Aucune ligne : un collègue vient de créer la même au même instant.
+        if (!r.rows.length) return res.status(409).json({ message: `La catégorie « ${name} » existe déjà.` });
+        res.status(201).json({ id: -Math.min(...r.rows.map((x: { id: number }) => x.id)), name, is_deductible, perso: true });
+    } catch (error) {
+        console.error('Error creating expense category:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// DELETE /api/expenses/categories/:id - Retirer une catégorie de l'agence. Les dépenses gardent leur libellé.
+router.delete('/categories/:id', permissions.canWrite('finance'), validate(expenseIdParam), async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const r = await (req as any).dbClient.query(`
+            DELETE FROM expense_categories_perso WHERE owner_id = ANY($1::int[])
+               AND lower(name) = (SELECT lower(name) FROM expense_categories_perso WHERE id = $2 AND owner_id = ANY($1::int[]))
+            RETURNING id`, [getValidOwnerIds(req), req.params.id]);
+        if (!r.rows.length) return res.status(404).json({ message: 'Catégorie introuvable ou accès refusé' });
+        res.json({ message: 'Catégorie supprimée' });
+    } catch (error) {
+        console.error('Error deleting expense category:', error);
         res.status(500).json({ message: 'Erreur serveur' });
     }
 });
@@ -183,8 +237,9 @@ router.post('/', permissions.canWrite('finance'), upload.single('proof'), handle
             const result = await dbClient.query(`
                 INSERT INTO expenses (
                     building_id, lot_id, owner_id, category, description,
-                    amount, date_expense, supplier_name, status, proof_url
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'paid', $9)
+                    amount, date_expense, supplier_name, status, proof_url, is_deductible
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'paid', $9,
+                    (SELECT bool_and(is_deductible) FROM expense_categories_perso WHERE owner_id = ANY($10::int[]) AND lower(name) = lower($4::varchar)))
                 RETURNING *
             `, [
                 building_id || null,
@@ -195,7 +250,8 @@ router.post('/', permissions.canWrite('finance'), upload.single('proof'), handle
                 amount,
                 date_expense,
                 supplier_name || '',
-                proofUrl
+                proofUrl,
+                validOwnerIds
             ]);
             await dbClient.query('COMMIT');
             cache.invalidatePrefix('dashboard:');

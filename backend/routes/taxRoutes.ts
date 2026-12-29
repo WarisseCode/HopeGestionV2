@@ -129,7 +129,7 @@ router.get('/report/:year', permissions.canRead('finance'), tenantGuard, async (
             LEFT JOIN expense_categories ec ON e.category = ec.name
             WHERE e.owner_id = $1
             AND EXTRACT(YEAR FROM e.date_expense) = $2
-            AND ec.is_deductible = true
+            AND COALESCE(e.is_deductible, ec.is_deductible) = true
         `, [ownerId, year]);
 
         const loanInterestRes = await dbClient.query(`
