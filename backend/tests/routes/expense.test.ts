@@ -79,12 +79,12 @@ describe('Invalidation du cache tableau de bord (dépenses)', () => {
     it('POST /api/expenses : invalide le cache après création', async () => {
         (pool.query as jest.Mock)
             .mockResolvedValueOnce({ rows: [{ email: 'test@test.com' }] })     // protect
-            .mockResolvedValueOnce({ rows: [{ owner_id: 7 }] })                 // buildings.owner_id
+            .mockResolvedValueOnce({ rows: [{ owner_id: 1 }] })                 // buildings.owner_id
             .mockResolvedValueOnce({ rows: [] })                                // BEGIN
             .mockResolvedValueOnce({ rows: [] })                                // set_config
             .mockResolvedValueOnce({
                 rows: [{
-                    id: 1, building_id: 5, owner_id: 7, category: 'Entretien',
+                    id: 1, building_id: 5, owner_id: 1, category: 'Entretien',
                     amount: '15000', date_expense: '2026-09-01', status: 'paid', proof_url: null,
                 }],
             })                                                                  // INSERT ... RETURNING

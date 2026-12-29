@@ -41,6 +41,47 @@ const spacesConfigured = !!(
     process.env.SPACES_BUCKET
 );
 
+type Refus = { code: number; message: string };
+
+/**
+ * [SÉCURITÉ/RLS] Propriétaire réel de la dépense. resolvedOwnerId est null pour un gestionnaire
+ * multi-propriétaires → écrire owner_id NULL violait la WITH CHECK (42501).
+ * Ordre de priorité : owner dérivé de l'immeuble > du lot > owner_id du body (validé) > resolvedOwnerId.
+ */
+async function proprietaireDepense(req: AuthenticatedRequest): Promise<{ ownerId: number | null; refus?: Refus }> {
+    const dbClient = (req as any).dbClient;
+    const autorise = (id: number) => req.userRole === 'admin' || getValidOwnerIds(req).includes(id);
+    const { building_id, lot_id, owner_id } = req.body;
+    if (building_id || lot_id) {
+        const r = building_id
+            ? await dbClient.query('SELECT owner_id FROM buildings WHERE id = $1', [building_id])
+            : await dbClient.query('SELECT b.owner_id FROM lots lo JOIN buildings b ON lo.building_id = b.id WHERE lo.id = $1', [lot_id]);
+        const id = r.rows[0]?.owner_id;
+        // Vérifié ici aussi : les règles de la base ne suffisent pas à elles seules (voir utils/ownerScope.ts).
+        if (!r.rows.length || (id && !autorise(id))) {
+            return { ownerId: null, refus: { code: 404, message: `${building_id ? 'Immeuble' : 'Lot'} introuvable ou accès refusé` } };
+        }
+        if (id) return { ownerId: id };
+    } else if (owner_id) {
+        // Fourni par le client : ne JAMAIS faire confiance aveuglément (anti-IDOR).
+        const candidate = parseInt(owner_id, 10);
+        return getValidOwnerIds(req).includes(candidate) ? { ownerId: candidate } : { ownerId: null, refus: { code: 403, message: 'Propriétaire non autorisé.' } };
+    } else if ((req as any).resolvedOwnerId) {
+        return { ownerId: (req as any).resolvedOwnerId };
+    }
+    return { ownerId: null, refus: { code: 422, message: 'Sélectionnez un immeuble ou un propriétaire pour cette dépense.' } };
+}
+
+/** Enregistre le justificatif reçu et renvoie son lien. */
+async function enregistrerJustificatif(file: Express.Multer.File): Promise<string> {
+    if (spacesConfigured) return uploadToSpaces(file, 'expenses');
+    const localDir = path.join(__dirname, '../../uploads/expenses');
+    await fs.ensureDir(localDir);
+    const uniqueName = `${crypto.randomBytes(16).toString('hex')}${path.extname(file.originalname)}`;
+    await fs.writeFile(path.join(localDir, uniqueName), file.buffer);
+    return `/uploads/expenses/${uniqueName}`;
+}
+
 const router = Router();
 
 // Protect all routes with auth check and RLS context
@@ -161,7 +202,6 @@ router.delete('/categories/:id', permissions.canWrite('finance'), validate(expen
 router.post('/', permissions.canWrite('finance'), upload.single('proof'), handleUploadErrors, validate(expenseCreateRules), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const dbClient = (req as any).dbClient;
-        const resolvedOwnerId = (req as any).resolvedOwnerId;
         const validOwnerIds: number[] = (req as any).validOwnerIds || [];
 
         const {
@@ -179,55 +219,10 @@ router.post('/', permissions.canWrite('finance'), upload.single('proof'), handle
             return res.status(400).json({ message: 'Champs obligatoires manquants' });
         }
 
-        // [SÉCURITÉ/RLS] Déterminer l'owner réel de la dépense. resolvedOwnerId est null pour un
-        // gestionnaire multi-propriétaires → écrire owner_id NULL violait la WITH CHECK (42501).
-        // Ordre de priorité : owner dérivé de l'immeuble > du lot > owner_id du body (validé) > resolvedOwnerId.
-        let ownerId: number | null = null;
-        if (building_id) {
-            const r = await dbClient.query('SELECT owner_id FROM buildings WHERE id = $1', [building_id]);
-            if (r.rows.length === 0) {
-                return res.status(404).json({ message: 'Immeuble introuvable ou accès refusé' });
-            }
-            ownerId = r.rows[0].owner_id;
-        } else if (lot_id) {
-            const r = await dbClient.query(
-                'SELECT b.owner_id FROM lots lo JOIN buildings b ON lo.building_id = b.id WHERE lo.id = $1',
-                [lot_id]
-            );
-            if (r.rows.length === 0) {
-                return res.status(404).json({ message: 'Lot introuvable ou accès refusé' });
-            }
-            ownerId = r.rows[0].owner_id;
-        } else if (req.body.owner_id) {
-            // owner_id fourni par le client : ne JAMAIS faire confiance aveuglément — vérifier
-            // qu'il fait partie des propriétaires gérés par l'utilisateur (anti-IDOR).
-            const candidate = parseInt(req.body.owner_id, 10);
-            if (!validOwnerIds.includes(candidate)) {
-                return res.status(403).json({ message: 'Propriétaire non autorisé.' });
-            }
-            ownerId = candidate;
-        } else {
-            ownerId = resolvedOwnerId ?? null;
-        }
+        const { ownerId, refus } = await proprietaireDepense(req);
+        if (!ownerId) return res.status(refus!.code).json({ message: refus!.message });
 
-        if (!ownerId) {
-            return res.status(422).json({ message: 'Sélectionnez un immeuble ou un propriétaire pour cette dépense.' });
-        }
-
-        // Handle uploaded proof file
-        let proofUrl: string | null = req.body.proof_url || null;
-        if (req.file) {
-            if (spacesConfigured) {
-                proofUrl = await uploadToSpaces(req.file, 'expenses');
-            } else {
-                // Fallback local (dev uniquement)
-                const localDir = path.join(__dirname, '../../uploads/expenses');
-                await fs.ensureDir(localDir);
-                const uniqueName = `${crypto.randomBytes(16).toString('hex')}${path.extname(req.file.originalname)}`;
-                await fs.writeFile(path.join(localDir, uniqueName), req.file.buffer);
-                proofUrl = `/uploads/expenses/${uniqueName}`;
-            }
-        }
+        const proofUrl: string | null = req.file ? await enregistrerJustificatif(req.file) : req.body.proof_url || null;
 
         // Transaction : on positionne le contexte RLS (transaction-local) sur l'owner dérivé
         // pour que la WITH CHECK de la policy expenses accepte l'INSERT même en multi-owner.
@@ -262,6 +257,67 @@ router.post('/', permissions.canWrite('finance'), upload.single('proof'), handle
         }
     } catch (error) {
         console.error('Error creating expense:', error);
+        res.status(500).json({ message: 'Erreur serveur' });
+    }
+});
+
+// PUT /api/expenses/:id - Modifier une dépense. Sans nouveau fichier ni « retirer_justificatif », le justificatif reste.
+router.put('/:id', permissions.canWrite('finance'), upload.single('proof'), handleUploadErrors, validate([...expenseIdParam, ...expenseCreateRules]), async (req: AuthenticatedRequest, res: Response) => {
+    const dbClient = (req as any).dbClient;
+    try {
+        const { building_id, lot_id, category, description, amount, date_expense, supplier_name, retirer_justificatif } = req.body;
+        const params: any[] = [req.params.id];
+        const avant = (await dbClient.query(`SELECT owner_id, building_id, lot_id, category, is_deductible, proof_url, status, created_at
+            FROM expenses WHERE id = $1${scopeExpenseByOwner(req, params, 'expenses')}`, params)).rows[0];
+        if (!avant) return res.status(404).json({ message: 'Dépense introuvable ou accès refusé' });
+        const { ownerId, refus } = await proprietaireDepense(req);
+        if (!ownerId) return res.status(refus!.code).json({ message: refus!.message });
+
+        const proofUrl = req.file ? await enregistrerJustificatif(req.file) : String(retirer_justificatif) === 'true' ? null : avant.proof_url;
+        const immeuble = building_id ? Number(building_id) : null;
+        // Le formulaire du site n'affiche pas le lot (saisi depuis le mobile) : on le garde tant que l'immeuble ne change pas.
+        const lot = lot_id ? Number(lot_id) : immeuble === avant.building_id ? avant.lot_id : null;
+
+        await dbClient.query('BEGIN');
+        try {
+            const contexte = (id: number) => dbClient.query(`SELECT set_config('app.current_owner_id', $1, true)`, [String(id)]);
+            // Une catégorie inchangée garde son effet fiscal d'origine, même si elle a été retirée de la liste depuis.
+            const deductible = category === avant.category ? avant.is_deductible : (await dbClient.query(
+                `SELECT bool_and(is_deductible) AS d FROM expense_categories_perso WHERE owner_id = ANY($1::int[]) AND lower(name) = lower($2::varchar)`,
+                [getValidOwnerIds(req), category])).rows[0]?.d ?? null;
+            const valeurs = [req.params.id, immeuble, lot, ownerId, category, description || '', amount, date_expense, supplier_name || '', proofUrl, deductible];
+            let result;
+            if (avant.owner_id && avant.owner_id !== ownerId) {
+                // Changement de propriétaire : les règles de la base ne voient qu'un propriétaire à la fois, un UPDATE
+                // serait refusé. La ligne est donc déplacée, avec le même numéro, dans la même transaction.
+                await contexte(avant.owner_id);
+                const parti = await dbClient.query('DELETE FROM expenses WHERE id = $1 AND owner_id = $2 RETURNING id', [req.params.id, avant.owner_id]);
+                if (parti.rows.length) {
+                    await contexte(ownerId);
+                    result = await dbClient.query(`
+                        INSERT INTO expenses (id, building_id, lot_id, owner_id, category, description, amount, date_expense, supplier_name, proof_url, is_deductible, status, created_at, updated_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW()) RETURNING *`, [...valeurs, avant.status, avant.created_at]);
+                }
+            } else {
+                await contexte(ownerId);
+                result = await dbClient.query(`
+                    UPDATE expenses SET building_id = $2, lot_id = $3, owner_id = $4, category = $5, description = $6, amount = $7,
+                           date_expense = $8, supplier_name = $9, proof_url = $10, is_deductible = $11, updated_at = NOW()
+                     WHERE id = $1 RETURNING *`, valeurs);
+            }
+            if (!result?.rows.length) {
+                await dbClient.query('ROLLBACK');
+                return res.status(404).json({ message: 'Dépense introuvable ou accès refusé' });
+            }
+            await dbClient.query('COMMIT');
+            cache.invalidatePrefix('dashboard:');
+            res.json(result.rows[0]);
+        } catch (txErr) {
+            await dbClient.query('ROLLBACK');
+            throw txErr;
+        }
+    } catch (error) {
+        console.error('Error updating expense:', error);
         res.status(500).json({ message: 'Erreur serveur' });
     }
 });
