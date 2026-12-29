@@ -1897,6 +1897,27 @@ const MIGRATIONS: Migration[] = [
             );
             CREATE INDEX IF NOT EXISTS idx_accords_whatsapp_tenant ON accords_whatsapp (tenant_id, id DESC);
         `
+    },
+    {
+        name: '080_categories_depenses_perso',
+        // Catégories propres à une agence : une ligne par propriétaire, comme toutes les données cloisonnées.
+        // expenses.is_deductible garde le choix fait à la saisie : supprimer une catégorie ne modifie pas
+        // les rapports fiscaux passés. NULL = catégorie du système, la règle reste dans expense_categories.
+        // « masquee » retire une catégorie du formulaire sans l'effacer : d'anciennes dépenses l'utilisent.
+        sql: `
+            CREATE TABLE IF NOT EXISTS expense_categories_perso (
+                id SERIAL PRIMARY KEY,
+                owner_id INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                name VARCHAR(100) NOT NULL,
+                is_deductible BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_cat_perso_nom ON expense_categories_perso (owner_id, lower(name));
+            ALTER TABLE expenses ADD COLUMN IF NOT EXISTS is_deductible BOOLEAN;
+            ALTER TABLE expense_categories ADD COLUMN IF NOT EXISTS masquee BOOLEAN NOT NULL DEFAULT FALSE;
+            UPDATE expense_categories SET masquee = TRUE WHERE name = 'Assurance PNO';
+        `
     }
 ];
 

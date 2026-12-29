@@ -1,9 +1,13 @@
 // frontend/src/api/financeApi.ts
+import { apiCall } from '../utils/apiUtils';
 import { getToken } from './authApi';
 
 import { API_URL } from '../config';
 
 import type { Payment, Expense, Loan, LoanSchedule } from '@hopegestion/shared-types';
+/** perso : créée par l'agence, donc supprimable. */
+export interface ExpenseCategory { id: number; name: string; is_deductible: boolean; perso: boolean }
+
 export type { Payment, Expense, Loan, LoanSchedule };
 
 export interface TaxSettings {
@@ -123,11 +127,17 @@ export const financeApi = {
         return await res.json();
     },
 
-    getExpenseCategories: async (): Promise<{id:number, name:string}[]> => {
+    getExpenseCategories: async (): Promise<ExpenseCategory[]> => {
         const token = getToken();
         const res = await fetch(`${API_URL}/expenses/categories`, { headers: { 'Authorization': `Bearer ${token}` } });
         return res.ok ? await res.json() : [];
     },
+
+    createExpenseCategory: (name: string, is_deductible: boolean) =>
+        apiCall<ExpenseCategory>(`${API_URL}/expenses/categories`, { method: 'POST', body: JSON.stringify({ name, is_deductible }) }),
+    // L'id d'une catégorie de l'agence est négatif dans la liste (voir expenseRoutes.ts).
+    deleteExpenseCategory: (id: number) =>
+        apiCall<{ message: string }>(`${API_URL}/expenses/categories/${-id}`, { method: 'DELETE' }),
 
     createExpense: async (data: Partial<Expense>, proofFile?: File): Promise<Expense> => {
         const token = getToken();

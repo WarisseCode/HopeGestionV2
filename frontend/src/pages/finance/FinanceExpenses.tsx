@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Filter, FileText, Upload, ExternalLink } from 'lucide-react';
 import { format } from 'date-fns';
 import { financeApi } from '../../api/financeApi';
-import type { Expense } from '../../api/financeApi';
+import type { Expense, ExpenseCategory } from '../../api/financeApi';
 import { ownerApi } from '../../api/ownerApi';
 import type { Owner } from '../../api/ownerApi';
 import { getImmeubles } from '../../api/bienApi';
@@ -10,11 +10,12 @@ import type { Immeuble } from '../../api/bienApi';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import Input from '../../components/ui/Input';
+import ChampCategorie from '../../components/finance/ChampCategorie';
 import { toast } from 'react-hot-toast';
 
 const FinanceExpenses: React.FC = () => {
     const [expenses, setExpenses] = useState<Expense[]>([]);
-    const [categories, setCategories] = useState<{id:number, name:string}[]>([]);
+    const [categories, setCategories] = useState<ExpenseCategory[]>([]);
     const [owners, setOwners] = useState<Owner[]>([]);
     const [buildings, setBuildings] = useState<Immeuble[]>([]);
     const [loading, setLoading] = useState(true);
@@ -172,20 +173,12 @@ const FinanceExpenses: React.FC = () => {
 
                                 {/* Right Column: Details & Proof */}
                                 <div className="space-y-4">
-                                    <div>
-                                        <label className="block text-sm font-bold text-base-content/80 mb-1">Catégorie</label>
-                                        <select 
-                                            className="select select-bordered w-full bg-base-200 border p-2 rounded"
-                                            value={formData.category}
-                                            onChange={(e) => setFormData({...formData, category: e.target.value})}
-                                            required
-                                        >
-                                            <option value="">Sélectionner...</option>
-                                            {categories.map(c => (
-                                                <option key={c.id} value={c.name}>{c.name}</option>
-                                            ))}
-                                        </select>
-                                    </div>
+                                    <ChampCategorie
+                                        categories={categories}
+                                        valeur={formData.category || ''}
+                                        onChoisir={category => setFormData(f => ({ ...f, category }))}
+                                        onListe={setCategories}
+                                    />
 
                                     <Input 
                                         label="Fournisseur / Bénéficiaire" 
