@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Filter, FileText, Upload, ExternalLink } from 'lucide-react';
+import { Plus, Trash2, Upload, ExternalLink, Pencil, Copy } from 'lucide-react';
 import { format } from 'date-fns';
 import { financeApi } from '../../api/financeApi';
 import type { Expense, ExpenseCategory } from '../../api/financeApi';
@@ -11,9 +11,26 @@ import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import Input from '../../components/ui/Input';
 import ChampCategorie from '../../components/finance/ChampCategorie';
+import { useUser } from '../../contexts/UserContext';
 import { toast } from 'react-hot-toast';
 
+const depenseVide = (): Partial<Expense> => ({
+    date_expense: format(new Date(), 'yyyy-MM-dd'),
+    amount: 0,
+    category: '',
+    description: '',
+    supplier_name: '',
+    building_id: undefined,
+    owner_id: undefined
+});
+
+const montant = (item: Expense) =>
+    new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(Number(item.amount));
+
 const FinanceExpenses: React.FC = () => {
+    const { user } = useUser();
+    // Un propriétaire consulte ses dépenses sans pouvoir y toucher (le serveur le refuse aussi).
+    const canWrite = !['proprietaire', 'locataire'].includes(user?.userType || '');
     const [expenses, setExpenses] = useState<Expense[]>([]);
     const [categories, setCategories] = useState<ExpenseCategory[]>([]);
     const [owners, setOwners] = useState<Owner[]>([]);
@@ -21,16 +38,11 @@ const FinanceExpenses: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [showForm, setShowForm] = useState(false);
     
-    // Form state
-    const [formData, setFormData] = useState<Partial<Expense>>({
-        date_expense: new Date().toISOString().split('T')[0],
-        amount: 0,
-        category: '',
-        description: '',
-        supplier_name: '',
-        building_id: undefined,
-        owner_id: undefined
-    });
+    // Form state. `edition` : dépense en cours de modification, null pour une nouvelle.
+    const [formData, setFormData] = useState<Partial<Expense>>(depenseVide);
+    const [edition, setEdition] = useState<Expense | null>(null);
+    const [sansJustificatif, setSansJustificatif] = useState(false);
+    const [envoi, setEnvoi] = useState(false);
     const [proofFile, setProofFile] = useState<File | null>(null);
 
     useEffect(() => {
@@ -58,53 +70,91 @@ const FinanceExpenses: React.FC = () => {
         }
     };
 
+    const ouvrir = (donnees: Partial<Expense>, aModifier: Expense | null = null) => {
+        setFormData(donnees);
+        setEdition(aModifier);
+        setProofFile(null);
+        setSansJustificatif(false);
+        setShowForm(true);
+    };
+
+    const copie = (item: Expense): Partial<Expense> => ({
+        // Même calcul que la date affichée dans le tableau
+        date_expense: format(new Date(item.date_expense), 'yyyy-MM-dd'),
+        amount: Number(item.amount),
+        category: item.category,
+        description: item.description || '',
+        supplier_name: item.supplier_name || '',
+        building_id: item.building_id || undefined,
+        owner_id: item.owner_id || undefined
+    });
+    const modifier = (item: Expense) => ouvrir(copie(item), item);
+    // Dépense qui revient : tout est repris, sauf la date et le justificatif.
+    const dupliquer = (item: Expense) => ouvrir({ ...copie(item), date_expense: depenseVide().date_expense });
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (envoi) return;
+        setEnvoi(true);
         try {
-            await financeApi.createExpense(formData, proofFile || undefined);
-            toast.success("Dépense enregistrée");
+            await financeApi.saveExpense(formData, { id: edition?.id, fichier: proofFile, retirerJustificatif: sansJustificatif });
+            toast.success(edition ? "Dépense modifiée" : "Dépense enregistrée");
             setShowForm(false);
-            setFormData({
-                date_expense: new Date().toISOString().split('T')[0],
-                amount: 0,
-                category: '',
-                description: '',
-                supplier_name: '',
-                building_id: undefined,
-                owner_id: undefined
-            });
-            setProofFile(null);
             loadData();
-        } catch (error: any) {
-            toast.error(error.message);
+        } catch (error) {
+            toast.error((error as Error).message);
+        } finally {
+            setEnvoi(false);
         }
     };
 
-    const handleDelete = async (id: number) => {
-        if (!confirm("Supprimer cette dépense ?")) return;
+    const handleDelete = async (item: Expense) => {
+        if (!confirm(`Supprimer la dépense « ${item.category} » de ${montant(item)} du ${format(new Date(item.date_expense), 'dd/MM/yyyy')} ? Elle ne pourra pas être récupérée.`)) return;
         try {
-            await financeApi.deleteExpense(id);
-            toast.success("Supprimé");
-            setExpenses(expenses.filter(e => e.id !== id));
+            await financeApi.deleteExpense(item.id);
+            toast.success("Dépense supprimée");
+            setExpenses(liste => liste.filter(e => e.id !== item.id));
         } catch (error) {
-            toast.error("Erreur suppression");
+            toast.error((error as Error).message);
         }
     };
+
+    const actions = (item: Expense) => (
+        <div className="flex items-center justify-end gap-1">
+            {([
+                ['Modifier', Pencil, modifier, 'hover:text-primary'],
+                ['Dupliquer', Copy, dupliquer, 'hover:text-primary'],
+                ['Supprimer', Trash2, handleDelete, 'hover:text-red-500'],
+            ] as const).map(([nom, Icone, action, survol]) => (
+                <button key={nom} type="button" title={nom} aria-label={`${nom} la dépense ${item.category}`} onClick={() => action(item)}
+                    className={`grid place-items-center rounded-lg h-11 w-11 md:h-9 md:w-9 text-base-content/70 hover:bg-base-300 ${survol}`}>
+                    <Icone size={18} aria-hidden="true" />
+                </button>
+            ))}
+        </div>
+    );
+
+    const justificatif = (item: Expense, texte?: string) => item.proof_url && (
+        <a href={item.proof_url} target="_blank" rel="noreferrer" title="Voir le justificatif" aria-label="Voir le justificatif"
+            className="inline-flex items-center gap-1 text-teal-600 hover:text-teal-700">
+            <ExternalLink size={16} aria-hidden="true" /> {texte}
+        </a>
+    );
 
     return (
         <div className="space-y-6">
             <div className="flex justify-between items-center">
                 <h2 className="text-xl font-bold text-base-content/90">Gestion des Dépenses</h2>
-                <Button onClick={() => setShowForm(true)} className="btn-primary flex items-center gap-2">
+                {canWrite && <Button onClick={() => ouvrir(depenseVide())} className="btn-primary flex items-center gap-2">
                     <Plus size={18} /> Ajouter Dépense
-                </Button>
+                </Button>}
             </div>
 
             {/* Form Modal */}
             {showForm && (
                 <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
                     <Card className="max-w-3xl w-full bg-base-100 relative max-h-[90vh] overflow-y-auto">
-                        <h3 className="text-lg font-bold mb-4">Nouvelle Dépense</h3>
+                        <h3 className="text-lg font-bold mb-4">{edition ? 'Modifier la dépense' : 'Nouvelle Dépense'}</h3>
                         <form onSubmit={handleSubmit} className="space-y-4">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {/* Left Column: Core Info */}
@@ -194,7 +244,7 @@ const FinanceExpenses: React.FC = () => {
                                                 : 'bg-teal-50 border-teal-200 text-teal-700 hover:bg-teal-100'
                                         }`}>
                                             <Upload size={24} />
-                                            <span className="text-center">{proofFile ? proofFile.name : 'Cliquez pour ajouter un fichier'}</span>
+                                            <span className="text-center">{proofFile ? proofFile.name : edition?.proof_url && !sansJustificatif ? 'Cliquez pour remplacer le fichier' : 'Cliquez pour ajouter un fichier'}</span>
                                             <input 
                                                 type="file" 
                                                 accept="image/*,.pdf" 
@@ -202,6 +252,18 @@ const FinanceExpenses: React.FC = () => {
                                                 onChange={(e) => setProofFile(e.target.files?.[0] || null)}
                                             />
                                         </label>
+                                        {edition?.proof_url && !proofFile && !sansJustificatif && (
+                                            <div className="flex justify-between items-center min-h-11 text-sm">
+                                                {justificatif(edition, 'Voir le fichier actuel')}
+                                                <button type="button" className="text-red-500 hover:underline min-h-11" onClick={() => setSansJustificatif(true)}>Retirer</button>
+                                            </div>
+                                        )}
+                                        {sansJustificatif && !proofFile && (
+                                            <div className="flex justify-between items-center min-h-11 text-sm">
+                                                <span>Le fichier sera retiré à l'enregistrement.</span>
+                                                <button type="button" className="link link-primary min-h-11" onClick={() => setSansJustificatif(false)}>Le garder</button>
+                                            </div>
+                                        )}
                                         {proofFile && (
                                             <button 
                                                 type="button" 
@@ -229,7 +291,7 @@ const FinanceExpenses: React.FC = () => {
 
                             <div className="flex justify-end gap-3 pt-4 border-t">
                                 <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>Annuler</Button>
-                                <Button type="submit" variant="primary">Enregistrer</Button>
+                                <Button type="submit" variant="primary" disabled={envoi}>{envoi ? 'Enregistrement' : 'Enregistrer'}</Button>
                             </div>
                         </form>
                     </Card>
@@ -238,7 +300,27 @@ const FinanceExpenses: React.FC = () => {
 
             {/* List */}
             <Card className="overflow-hidden p-0 border-none shadow-sm">
-                <table className="table w-full text-left">
+                {/* Téléphone : le tableau y dépassait de l'écran et coupait les actions. */}
+                <ul className="md:hidden divide-y divide-base-300">
+                    {!expenses.length && <li className="p-8 text-center text-base-content/60">{loading ? 'Chargement' : 'Aucune dépense enregistrée'}</li>}
+                    {expenses.map(item => (
+                        <li key={item.id} className="p-4">
+                            <div className="flex justify-between gap-3">
+                                <span className="font-bold min-w-0 break-words">{item.category}</span>
+                                <span className="font-bold text-red-600 whitespace-nowrap">-{montant(item)}</span>
+                            </div>
+                            <p className="text-sm text-base-content/70 break-words">
+                                {[format(new Date(item.date_expense), 'dd/MM/yyyy'), item.supplier_name, item.building_name].filter(Boolean).join(' · ')}
+                            </p>
+                            {item.description && <p className="text-sm text-base-content/70 break-words">{item.description}</p>}
+                            <div className="flex items-center justify-between min-h-11 text-sm">
+                                <span>{justificatif(item, 'Justificatif')}</span>
+                                {canWrite && actions(item)}
+                            </div>
+                        </li>
+                    ))}
+                </ul>
+                <table className="hidden md:table table w-full text-left">
                     <thead className="bg-base-200">
                         <tr>
                             <th className="p-4">Date</th>
@@ -246,48 +328,32 @@ const FinanceExpenses: React.FC = () => {
                             <th className="p-4">Description</th>
                             <th className="p-4">Montant</th>
                             <th className="p-4">Justif.</th>
-                            <th className="p-4 text-right">Actions</th>
+                            {canWrite && <th className="p-4 text-right">Actions</th>}
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                         {expenses.length === 0 ? (
-                            <tr><td colSpan={6} className="p-8 text-center text-base-content/50">Aucune dépense enregistrée</td></tr>
+                            <tr><td colSpan={6} className="p-8 text-center text-base-content/50">{loading ? 'Chargement' : 'Aucune dépense enregistrée'}</td></tr>
                         ) : (
                             expenses.map(item => (
                                 <tr key={item.id} className="hover:bg-base-200">
                                     <td className="p-4 whitespace-nowrap">{format(new Date(item.date_expense), 'dd/MM/yyyy')}</td>
                                     <td className="p-4">
-                                        <span className="bg-base-300 px-2 py-1 rounded text-xs font-bold text-base-content/70">
+                                        <span className="inline-block bg-base-300 px-2 py-1 rounded text-xs font-bold text-base-content/70">
                                             {item.category}
                                         </span>
                                     </td>
                                     <td className="p-4">
                                         <div className="font-medium text-base-content/90">{item.supplier_name}</div>
-                                        <div className="text-xs text-base-content/60">{item.description}</div>
+                                        <div className="text-xs text-base-content/60">{[item.description, item.building_name].filter(Boolean).join(' · ')}</div>
                                     </td>
                                     <td className="p-4 font-mono font-bold text-red-600">
                                         -{new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(Number(item.amount))}
                                     </td>
                                     <td className="p-4">
-                                        {item.proof_url ? (
-                                            <a 
-                                                href={item.proof_url} 
-                                                target="_blank" 
-                                                rel="noreferrer" 
-                                                className="text-teal-600 hover:text-teal-700"
-                                                title="Voir le justificatif"
-                                            >
-                                                <ExternalLink size={16} />
-                                            </a>
-                                        ) : (
-                                            <span className="text-base-content/40">—</span>
-                                        )}
+                                        {justificatif(item) || <span className="text-base-content/40">—</span>}
                                     </td>
-                                    <td className="p-4 text-right">
-                                        <button onClick={() => handleDelete(item.id)} className="text-base-content/50 hover:text-red-500 p-1">
-                                            <Trash2 size={16} />
-                                        </button>
-                                    </td>
+                                    {canWrite && <td className="p-4 text-right">{actions(item)}</td>}
                                 </tr>
                             ))
                         )}

@@ -141,40 +141,27 @@ export const financeApi = {
     deleteExpenseCategory: (id: number) =>
         apiCall<{ message: string }>(`${API_URL}/expenses/categories/${-id}`, { method: 'DELETE' }),
 
-    createExpense: async (data: Partial<Expense>, proofFile?: File): Promise<Expense> => {
-        const token = getToken();
-        
-        if (proofFile) {
-            // Use FormData for file upload
-            const formData = new FormData();
-            formData.append('proof', proofFile);
-            Object.entries(data).forEach(([key, value]) => {
-                if (value !== undefined && value !== null) {
-                    formData.append(key, String(value));
-                }
-            });
-            const res = await fetch(`${API_URL}/expenses`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` },
-                body: formData
-            });
-            if (!res.ok) throw new Error((await res.json()).message || 'Erreur enregistrement dépense');
-            return await res.json();
-        } else {
-            const res = await fetch(`${API_URL}/expenses`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify(data)
-            });
-            if (!res.ok) throw new Error((await res.json()).message || 'Erreur enregistrement dépense');
-            return await res.json();
+    /** Crée la dépense, ou modifie celle dont l'id est donné. `retirerJustificatif` : seulement en modification. */
+    saveExpense: async (data: Partial<Expense>, options: { id?: number; fichier?: File | null; retirerJustificatif?: boolean } = {}): Promise<Expense> => {
+        const corps = new FormData();
+        if (options.fichier) corps.append('proof', options.fichier);
+        if (options.retirerJustificatif) corps.append('retirer_justificatif', 'true');
+        Object.entries(data).forEach(([cle, valeur]) => {
+            if (valeur !== undefined && valeur !== null) corps.append(cle, String(valeur));
+        });
+        const res = await fetch(`${API_URL}/expenses${options.id ? `/${options.id}` : ''}`, {
+            method: options.id ? 'PUT' : 'POST',
+            headers: { 'Authorization': `Bearer ${getToken()}` },
+            body: corps
+        });
+        if (!res.ok) {
+            const e = await res.json().catch(() => ({}));
+            throw new Error(e.message || e.errors?.[0]?.msg || "La dépense n'a pas pu être enregistrée");
         }
+        return await res.json();
     },
 
-    deleteExpense: async (id: number): Promise<void> => {
-        const token = getToken();
-        await fetch(`${API_URL}/expenses/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
-    },
+    deleteExpense: (id: number) => apiCall<{ message: string }>(`${API_URL}/expenses/${id}`, { method: 'DELETE' }),
 
     // --- LOANS ---
     getLoans: async (ownerId?: number): Promise<Loan[]> => {

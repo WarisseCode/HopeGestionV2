@@ -54,6 +54,8 @@ const ChampCategorie: React.FC<Props> = ({ categories, valeur, onChoisir, onList
         onChange={e => { const nouvelle = e.target.value === NOUVELLE; setAjout(nouvelle); if (!nouvelle) onChoisir(e.target.value); }}>
         <option value="">Sélectionner...</option>
         <option value={NOUVELLE}>+ Ajouter une catégorie</option>
+        {/* Dépense ancienne : sa catégorie a pu être retirée de la liste depuis. */}
+        {valeur && !categories.some(c => c.name === valeur) && <option value={valeur}>{valeur}</option>}
         {perso.length > 0 && <optgroup label="Mes catégories">{perso.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</optgroup>}
         <optgroup label="Catégories courantes">{systeme.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</optgroup>
       </select>
