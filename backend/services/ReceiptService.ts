@@ -1,466 +1,285 @@
 // backend/services/ReceiptService.ts
-// Service for generating PDF rent receipts (quittances de loyer)
+// Quittances et reçus de loyer : le seul endroit qui les dessine (site, paiement en ligne, application mobile).
+//
+// « Quittance de loyer » atteste que la période est payée en totalité. Tout le reste (acompte, charges seules…)
+// sort en « Reçu de paiement », pour ne pas libérer le locataire d'une somme encore due.
 
 import PDFDocument from 'pdfkit';
 import fs from 'fs-extra';
 import path from 'path';
 import crypto from 'crypto';
 import pool from '../db/database';
-import { COMPANY } from '../config/company';
-
-// ============================================================================
-// CONFIGURATION
-// ============================================================================
+import { avecProprietaire } from './RappelsLoyerService';
+import { IdentiteAgence, identitePourProprietaire, logoEnBuffer } from './IdentiteAgenceService';
+import { francsEnLettres } from '../utils/montantEnLettres';
 
 const RECEIPTS_DIR = path.join(__dirname, '../../uploads/receipts');
-
-// Ensure receipts directory exists
 fs.ensureDirSync(RECEIPTS_DIR);
 
-// ============================================================================
-// TYPES
-// ============================================================================
+type Db = { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> };
 
-export interface ReceiptData {
-    paymentId: number;
-    receiptNumber: string;
-    date: Date;
-    tenant: {
-        name: string;
-        address: string;
-    };
-    owner: {
-        name: string;
-        address: string;
-    };
-    property: {
-        address: string;
-        type: string;
-    };
-    payment: {
-        /** Montant imprimé : total de l'échéance si elle est soldée, sinon le montant du paiement. */
-        amount: number;
-        method: string;
-        period: string;
-        reference?: string;
-        /** Nombre de versements ayant soldé l'échéance (1 si paiement sans échéance ou non soldée). */
-        installments: number;
-    };
-    lease: {
-        startDate: Date;
-        monthlyRent: number;
-    };
-    userPlan: string;
+export interface DocumentLoyer {
+    titre: 'Quittance de loyer' | 'Reçu de paiement';
+    numero: string;
+    /** « Décembre 2026 » ; vide si la période n'est pas un mois. */
+    mois: string;
+    emisLe: string;
+    locataire: string;
+    bailleur: string;
+    logement: string;
+    periode: string;
+    phrase: string;
+    lignes: [string, number][];
+    total: number;
+    /** « Payé par Mobile Money le 28 décembre 2026. » ; vide pour une quittance saisie à la main. */
+    paiement: string;
+    mention: string;
+    gratuit: boolean;
 }
 
-// ============================================================================
-// SERVICE CLASS
-// ============================================================================
+// ── Mise en forme ─────────────────────────────────────────────────────────────
+
+const MODES: Record<string, string> = {
+    especes: 'en espèces', mobile_money: 'par Mobile Money', virement: 'par virement bancaire',
+    cheque: 'par chèque', carte: 'par carte bancaire',
+};
+const LIBELLES: Record<string, string> = { charges: 'Charges locatives', caution: 'Caution', avance: 'Avance sur loyer' };
+const MENTION_QUITTANCE = 'Cette quittance remplace tous les reçus déjà remis pour cette période. Elle ne concerne pas les autres mois.';
+const MENTION_RECU = 'Ce reçu ne vaut pas quittance. La quittance est remise quand le loyer de la période est payé en totalité.';
+
+// Les dates arrivent en texte « AAAA-MM-JJ » : aucun décalage possible selon le fuseau du serveur.
+const enDate = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+const majuscule = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const nomMois = (iso: string) => new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(enDate(iso));
+export const jour = (iso: string) => `${enDate(iso).getUTCDate() === 1 ? '1er' : enDate(iso).getUTCDate()} ${nomMois(iso)}`;
+const moisEntier = (iso: string) => {
+    const d = enDate(iso);
+    return `Du 1er au ${new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()} ${nomMois(iso)}`;
+};
+// Les espaces fines d'Intl n'existent pas dans la police Helvetica du PDF : elles s'afficheraient « / ».
+export const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(n).replace(/[\u202F\u00A0]/g, ' ')} FCFA`;
+const nombre = (v: unknown) => parseFloat(String(v ?? 0)) || 0;
+
+// ── Service ───────────────────────────────────────────────────────────────────
 
 class ReceiptService {
-
     /**
-     * Generate a PDF receipt for a payment
+     * Crée le PDF d'un paiement et enregistre son lien.
+     * `ownerId` : en production, le cloisonnement de la base cache le bail sans lui.
      */
-    async generateReceipt(paymentId: number): Promise<string> {
+    async generateReceipt(paymentId: number, ownerId?: number): Promise<string> {
+        const faire = async (db: Db): Promise<string> => {
+            const { doc, identite } = await this.duPaiement(db, paymentId);
+            // Dossier servi par lien signé ; le nom reste aléatoire pour ne pas être devinable.
+            const filename = `quittance_${paymentId}_${crypto.randomBytes(16).toString('hex')}.pdf`;
+            await fs.writeFile(path.join(RECEIPTS_DIR, filename), await this.creerPdf(doc, identite));
+            const url = `/uploads/receipts/${filename}`;
+            await db.query('UPDATE payments SET quittance_url = $1 WHERE id = $2', [url, paymentId]);
+            return url;
+        };
         try {
-            // 1. Fetch payment details from database
-            const receiptData = await this.getReceiptData(paymentId);
-
-            // 2. Generate PDF
-            const filename = `quittance_${receiptData.receiptNumber}_${crypto.randomBytes(16).toString('hex')}.pdf`;
-            const filepath = path.join(RECEIPTS_DIR, filename);
-
-            await this.createPDF(receiptData, filepath);
-
-            // 3. Store the URL in database
-            const relativeUrl = `/uploads/receipts/${filename}`;
-            await pool.query(
-                'UPDATE payments SET quittance_url = $1 WHERE id = $2',
-                [relativeUrl, paymentId]
-            );
-
-            console.log(`[ReceiptService] Generated receipt: ${filename}`);
-            return relativeUrl;
-
+            if (ownerId == null) return await faire(pool);
+            const client = await pool.connect();
+            try { return await avecProprietaire(client, ownerId, () => faire(client)); } finally { client.release(); }
         } catch (error) {
             console.error('[ReceiptService] Error generating receipt:', error);
             throw error;
         }
     }
 
-    /**
-     * Fetch all data needed for the receipt
-     */
-    private async getReceiptData(paymentId: number): Promise<ReceiptData> {
-        const result = await pool.query(`
-            SELECT 
-                p.id as payment_id,
-                p.montant,
-                p.date_paiement,
-                p.mode_paiement,
-                p.reference_transaction,
-                ps.description as period_description,
-                ps.due_date,
-                ps.id as schedule_id,
-                ps.total_amount as schedule_total,
-                ps.amount_paid as schedule_paid,
-                ps.status as schedule_status,
-                ps.statut as schedule_statut,
-                (
-                    SELECT COUNT(*) FROM payments p2
-                    WHERE p2.schedule_id = ps.id AND COALESCE(p2.statut, 'valide') = 'valide'
-                ) as schedule_payments_count,
-                l.id as lease_id,
-                l.loyer_actuel as monthly_rent,
-                l.date_debut as lease_start,
-                t.nom as tenant_last_name,
-                t.prenoms as tenant_first_name,
-                -- [CORRECTIF] t.adresse / lot.numero / o.nom n'existent pas (schéma de
-                -- production : adresse_actuelle, ref_lot, name) : la requête échouait et
-                -- aucune quittance serveur n'était générée (erreur avalée par l'appelant).
-                t.adresse_actuelle as tenant_address,
-                b.nom as building_name,
-                b.adresse as building_address,
-                lot.ref_lot as lot_number,
-                lot.type as lot_type,
-                TRIM(CONCAT(o.name, ' ', COALESCE(o.first_name, ''))) as owner_name,
-                COALESCE(NULLIF(TRIM(o.address), ''), 'Adresse non renseignée') as owner_address,
-                COALESCE((
-                    SELECT p.name 
-                    FROM owner_user ou
-                    JOIN subscriptions s ON s.user_id = ou.user_id AND s.status = 'active'
-                    JOIN plans p ON p.id = s.plan_id
-                    WHERE ou.owner_id = l.owner_id AND ou.is_active = TRUE
-                    ORDER BY s.end_date DESC NULLS FIRST LIMIT 1
-                ), 'free') as user_plan_name
-            FROM payments p
-            JOIN leases l ON p.lease_id = l.id
-            JOIN tenants t ON l.tenant_id = t.id
-            JOIN lots lot ON l.lot_id = lot.id
-            JOIN buildings b ON lot.building_id = b.id
-            JOIN owners o ON l.owner_id = o.id
-            LEFT JOIN payment_schedules ps ON p.schedule_id = ps.id
-            WHERE p.id = $1
-        `, [paymentId]);
+    /** Contenu du document d'un paiement, avec l'en-tête de l'agence. */
+    async duPaiement(db: Db, paymentId: number, agenceId: number | null = null): Promise<{ doc: DocumentLoyer; identite: IdentiteAgence }> {
+        // Rang et cumul : ce paiement et ceux d'avant. Une échéance réglée en deux fois donne un reçu, puis une quittance.
+        const memeMois = `COALESCE(p2.periode, p2.date_paiement) >= date_trunc('month', COALESCE(p.periode, p.date_paiement))
+                      AND COALESCE(p2.periode, p2.date_paiement) < date_trunc('month', COALESCE(p.periode, p.date_paiement)) + INTERVAL '1 month'`;
+        const r = await db.query(`
+            SELECT p.id, p.montant, p.type, p.statut, p.mode_paiement, p.reference_transaction, p.loyer_du,
+                   p.date_paiement::text AS date_paiement, p.periode::text AS periode, p.created_at::date::text AS cree_le,
+                   ps.id AS schedule_id, ps.total_amount, ps.amount_paid, ps.status AS schedule_status, ps.statut AS schedule_statut,
+                   ps.due_date::text AS due_date, v.rang, v.cumul, v.suivants,
+                   l.owner_id, l.loyer_actuel, l.charges_mensuelles, l.frequence_paiement, l.type_contrat,
+                   TRIM(CONCAT_WS(' ', t.prenoms, t.nom)) AS locataire,
+                   COALESCE(NULLIF(TRIM(o.company_name), ''), TRIM(CONCAT_WS(' ', o.first_name, o.name))) AS bailleur,
+                   lo.type AS lot_type, lo.ref_lot, lo.est_immeuble_entier, b.nom AS immeuble, b.quartier, b.ville,
+                   ${this.sqlFormule('l.owner_id')} AS formule
+              FROM payments p
+              JOIN leases l ON l.id = p.lease_id
+              JOIN tenants t ON t.id = l.tenant_id
+              JOIN owners o ON o.id = l.owner_id
+              LEFT JOIN lots lo ON lo.id = l.lot_id
+              LEFT JOIN buildings b ON b.id = lo.building_id
+              LEFT JOIN payment_schedules ps ON ps.id = p.schedule_id
+              CROSS JOIN LATERAL (
+                SELECT COUNT(*) FILTER (WHERE p2.id <= p.id) AS rang, COALESCE(SUM(p2.montant) FILTER (WHERE p2.id <= p.id), 0) AS cumul,
+                       COUNT(*) FILTER (WHERE p2.id > p.id) AS suivants
+                  FROM payments p2
+                 WHERE p2.lease_id = p.lease_id AND COALESCE(p2.statut, 'valide') = 'valide'
+                   AND CASE WHEN p.schedule_id IS NOT NULL THEN p2.schedule_id = p.schedule_id
+                            ELSE p2.schedule_id IS NULL AND p2.type IS NOT DISTINCT FROM p.type AND ${memeMois} END) v
+             WHERE p.id = $1`, [paymentId]);
+        const l = r.rows[0];
+        if (!l) throw Object.assign(new Error('Paiement introuvable ou accès refusé'), { statusCode: 404 });
+        if (/annul|refus|rejet|[ée]chou|echec/i.test(l.statut || '')) {
+            throw Object.assign(new Error("Ce paiement n'est pas validé : il n'a pas de quittance."), { statusCode: 409 });
+        }
+        return { doc: this.construire(l), identite: await identitePourProprietaire(db, l.owner_id, agenceId) };
+    }
 
-        if (result.rows.length === 0) {
-            throw new Error(`Payment ${paymentId} not found`);
+    /** Quittance saisie à la main : le contenu est celui que le gestionnaire a enregistré. */
+    async deLaSaisie(db: Db, id: number, ownerId: number, agenceId: number | null): Promise<{ doc: DocumentLoyer; identite: IdentiteAgence }> {
+        const r = await db.query(`
+            SELECT q.*, q.date_emission::text AS emise_le, ${this.sqlFormule('q.owner_id')} AS formule
+              FROM manual_quittances q WHERE q.id = $1 AND q.owner_id = $2`, [id, ownerId]);
+        const q = r.rows[0];
+        if (!q) throw Object.assign(new Error('Quittance introuvable ou accès refusé'), { statusCode: 404 });
+        const doc: DocumentLoyer = {
+            titre: 'Quittance de loyer', numero: q.numero || `QUI-MAN-${q.id}`, mois: '', emisLe: q.emise_le,
+            locataire: q.locataire_name || '', bailleur: q.proprietaire_name || '', logement: q.bien || '', periode: majuscule(q.periode || ''),
+            phrase: 'Le loyer de cette période a été payé en totalité.', lignes: [['Loyer', nombre(q.montant)]], total: nombre(q.montant),
+            paiement: '', mention: MENTION_QUITTANCE, gratuit: q.formule === 'free',
+        };
+        return { doc, identite: await identitePourProprietaire(db, ownerId, agenceId) };
+    }
+
+    private sqlFormule(owner: string): string {
+        return `COALESCE((SELECT pl.name FROM owner_user ou JOIN subscriptions s ON s.user_id = ou.user_id AND s.status = 'active'
+                            JOIN plans pl ON pl.id = s.plan_id WHERE ou.owner_id = ${owner} AND ou.is_active
+                           ORDER BY s.end_date DESC NULLS FIRST LIMIT 1), 'free')`;
+    }
+
+    /** Décide du type de document et de ses montants. Sans accès à la base : testé cas par cas. */
+    construire(l: any): DocumentLoyer {
+        const montant = nombre(l.montant), rang = parseInt(l.rang, 10) || 1, cumul = nombre(l.cumul) || montant;
+        const type = l.type || 'loyer', vente = l.type_contrat === 'vente', loyer = nombre(l.loyer_du ?? l.loyer_actuel), charges = nombre(l.charges_mensuelles);
+        const mensuel = !l.schedule_id || !l.frequence_paiement || /^mensuel/i.test(l.frequence_paiement);
+        const ref = String((l.schedule_id ? l.due_date : l.periode) || l.date_paiement);
+        const periode = mensuel ? moisEntier(ref) : `Échéance du ${jour(ref)}`;
+
+        let quittance = false, reste = 0, total = montant, versements = 1;
+        let lignes: [string, number][] = [[vente ? 'Échéance' : LIBELLES[type] || 'Loyer', montant]];
+
+        if (l.schedule_id) {
+            const du = nombre(l.total_amount), paye = nombre(l.amount_paid);
+            // Même règle que FinanceService.paySchedule : deux colonnes de statut, ou le montant atteint.
+            const soldee = l.schedule_status === 'paid' || l.schedule_statut === 'paye' || (du > 0 && paye >= du);
+            // Seul le dernier versement donne la quittance : les précédents étaient des acomptes.
+            if (soldee && du > 0 && !(parseInt(l.suivants, 10) > 0)) {
+                quittance = !vente; total = du; versements = rang;
+                const detail = charges > 0 && Math.abs(du - loyer - charges) < 1;
+                lignes = vente ? [['Échéance', du]] : detail ? [['Loyer', loyer], ['Charges locatives', charges]] : [[charges > 0 ? 'Loyer et charges' : 'Loyer', du]];
+            } else reste = Math.max(0, du - cumul);
+        } else if (type === 'loyer' && !vente && loyer > 0) {
+            const avant = cumul - montant;
+            // Un paiement complet se suffit. Sinon il doit compléter les acomptes du même mois.
+            const compte = montant >= loyer ? montant : avant < loyer && cumul >= loyer ? cumul : 0;
+            if (compte) {
+                quittance = true; total = compte; versements = compte === montant ? 1 : rang;
+                const surplus = compte - loyer, partCharges = Math.min(surplus, charges);
+                lignes = [['Loyer', loyer]];
+                if (partCharges > 0) lignes.push(['Charges locatives', partCharges]);
+                if (surplus - partCharges > 0) lignes.push(['Avance sur les loyers suivants', surplus - partCharges]);
+            // Loyer du moment inconnu (anciens paiements) : il a pu changer depuis, on n'annonce pas de reste à payer.
+            } else if (l.loyer_du != null && cumul < loyer) reste = loyer - cumul;
         }
 
-        return this.buildReceiptData(result.rows[0], paymentId);
-    }
-
-    /**
-     * Montant de la quittance.
-     * Paiement rattaché à une échéance soldée : total de l'échéance (loyer de la période)
-     * et nombre de versements valides, l'échéance ayant pu être réglée par acomptes.
-     * Soldée = même règle que FinanceService.paySchedule : status 'paid' OU statut 'paye'
-     * OU amount_paid >= total_amount. Sinon (paiement sans échéance, acompte) : montant
-     * du paiement seul, comme avant.
-     */
-    private receiptAmount(row: any): { amount: number; installments: number } {
-        const montant = parseFloat(row.montant);
-        if (row.schedule_id == null) return { amount: montant, installments: 1 };
-
-        const total = parseFloat(row.schedule_total);
-        const paye = parseFloat(row.schedule_paid) || 0;
-        const soldee = row.schedule_status === 'paid' || row.schedule_statut === 'paye'
-            || (total > 0 && paye >= total);
-        if (!soldee || !(total > 0)) return { amount: montant, installments: 1 };
-
-        return { amount: total, installments: Math.max(1, parseInt(row.schedule_payments_count, 10) || 1) };
-    }
-
-    /** Transforme la ligne SQL de getReceiptData en données de quittance. */
-    buildReceiptData(row: any, paymentId: number): ReceiptData {
-        // Generate receipt number (format: YYYYMM-PAYMENT_ID)
-        const date = new Date(row.date_paiement);
-        const receiptNumber = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}-${paymentId}`;
-        const { amount, installments } = this.receiptAmount(row);
+        const avecCharges = lignes.some(([n, v]) => n === 'Loyer et charges' || (n === 'Charges locatives' && v >= charges));
+        const phrase = quittance
+            ? (avecCharges ? 'Le loyer et les charges de cette période ont été payés en totalité.' : 'Le loyer de cette période a été payé en totalité.')
+            : reste > 0 ? `Ce paiement est un acompte. Il reste ${fcfa(reste)} à payer pour cette période.` : 'Nous avons bien reçu le paiement ci-dessous.';
+        const mode = MODES[l.mode_paiement] || (l.mode_paiement ? `par ${String(l.mode_paiement).replace(/_/g, ' ')}` : '');
+        const le = `${mode ? `${mode} ` : ''}le ${jour(l.date_paiement)}`;
+        const reference = l.reference_transaction ? ` Référence : ${l.reference_transaction}.` : '';
+        const logement = l.est_immeuble_entier ? l.immeuble : [[l.lot_type, l.ref_lot].filter(Boolean).join(' '), l.immeuble].filter(Boolean).join(', ');
 
         return {
-            paymentId,
-            receiptNumber,
-            date: date,
-            tenant: {
-                name: `${row.tenant_first_name} ${row.tenant_last_name}`,
-                address: row.tenant_address || 'Non renseigné'
-            },
-            owner: {
-                name: row.owner_name,
-                address: row.owner_address
-            },
-            property: {
-                address: `${row.building_address} - ${row.lot_type} ${row.lot_number}`,
-                type: row.lot_type
-            },
-            payment: {
-                amount,
-                method: this.getPaymentMethodLabel(row.mode_paiement),
-                period: row.period_description || this.formatPeriod(date),
-                reference: row.reference_transaction,
-                installments
-            },
-            lease: {
-                startDate: new Date(row.lease_start),
-                monthlyRent: parseFloat(row.monthly_rent)
-            },
-            userPlan: row.user_plan_name
+            titre: quittance ? 'Quittance de loyer' : 'Reçu de paiement',
+            // Même numéro que dans la liste du site (Quittances.tsx).
+            numero: `QUI-${l.date_paiement.slice(0, 4)}-${String(l.id).padStart(3, '0')}`,
+            mois: mensuel ? majuscule(nomMois(ref)) : '', emisLe: l.cree_le || l.date_paiement,
+            locataire: l.locataire, bailleur: l.bailleur, logement: [logement, l.quartier, l.ville].filter(Boolean).join(', '), periode,
+            phrase, lignes, total,
+            paiement: `${versements > 1 ? `Payé en ${versements} versements, le dernier ${le}` : `Payé ${le}`}.${reference}`,
+            mention: quittance ? MENTION_QUITTANCE : type === 'loyer' && !vente ? MENTION_RECU : '',
+            gratuit: l.formule === 'free',
         };
     }
 
-    /**
-     * Create the PDF document with premium design
-     */
-    private async createPDF(data: ReceiptData, filepath: string): Promise<void> {
-        const LOGO_PATH = path.join(__dirname, '../assets/logo.png');
-
+    /** Mise en page (modèle 2 « sobre », T-165). La hauteur des textes est mesurée : un nom long décale la suite, sans la recouvrir. */
+    creerPdf(d: DocumentLoyer, a: IdentiteAgence): Promise<Buffer> {
         return new Promise((resolve, reject) => {
+            const G = 56.7, L = 595.28 - 2 * G, D = G + L, demi = L / 2 + 14;
+            const encre = '#1C2226', gris = '#4D565D', trait = '#C3C9CD';
+            const doc = new PDFDocument({ size: 'A4', margin: 0, info: { Title: `${d.titre} ${d.numero}`, Author: a.nom } });
+            const morceaux: Buffer[] = [];
+            doc.on('data', c => morceaux.push(c)); doc.on('end', () => resolve(Buffer.concat(morceaux))); doc.on('error', reject);
+            /** Écrit un texte et renvoie l'ordonnée de sa fin. */
+            const ecrire = (texte: string, x: number, y: number, o: { t?: number; gras?: boolean; c?: string; l?: number; droite?: boolean } = {}) => {
+                const w = o.l ?? L;
+                doc.font(o.gras ? 'Helvetica-Bold' : 'Helvetica').fontSize(o.t ?? 11).fillColor(o.c ?? encre);
+                const opts = { width: w, lineGap: 2, align: (o.droite ? 'right' : 'left') as 'right' | 'left' };
+                const h = doc.heightOfString(texte, opts);
+                doc.text(texte, x, y, opts);
+                return y + h;
+            };
+            const ligne = (y: number, c: string, e: number) => doc.moveTo(G, y).lineTo(D, y).lineWidth(e).strokeColor(c).stroke();
             try {
-                const doc = new PDFDocument({ size: 'A4', margin: 50 });
-                const stream = fs.createWriteStream(filepath);
-                doc.pipe(stream);
+                // En-tête : sans logo, le nom de l'agence suffit.
+                let x = G, basLogo = G;
+                if (a.logo) {
+                    const img = (doc as any).openImage(logoEnBuffer(a.logo)), k = Math.min(140 / img.width, 56 / img.height);
+                    doc.image(img, G, G, { width: img.width * k, height: img.height * k });
+                    x = G + img.width * k + 17; basLogo = G + img.height * k;
+                }
+                let taille = 21;
+                doc.font('Helvetica-Bold');
+                while (taille > 13 && doc.fontSize(taille).heightOfString(a.nom, { width: D - x }) > taille * 1.6) taille--;
+                let y = ecrire(a.nom, x, G + (a.logo ? 3 : 0), { t: taille, gras: true, c: a.couleur, l: D - x }) + 3;
+                const adresse = [a.adresse, a.ville && !a.adresse?.toLowerCase().includes(a.ville.toLowerCase()) ? a.ville : null].filter(Boolean).join(', ');
+                for (const t of [adresse, [a.telephone, a.email].filter(Boolean).join('  ·  ')]) if (t) y = ecrire(t, x, y, { t: 9.5, c: gris, l: D - x });
+                y = Math.max(y, basLogo) + 16;
+                ligne(y, a.couleur, 0.8);
 
-                const pageWidth = 595.28; // A4 width in points
-                const margin = 50;
-                const contentWidth = pageWidth - margin * 2;
+                y += 30;
+                const bas = ecrire(d.titre, G, y, { t: 19, l: 290 });
+                ecrire(`N° ${d.numero}\nÉmis${d.titre.startsWith('Q') ? 'e' : ''} le ${jour(d.emisLe)}`, G + 290, y + 6, { t: 9.5, c: gris, l: L - 290, droite: true });
+                y = Math.max(d.mois ? ecrire(d.mois, G, bas + 1) : bas, y + 34) + 26;
 
-                // Brand colors
-                const navy = '#1A365D';
-                const darkText = '#1E1E1E';
-                const mediumText = '#5A5A5A';
-                const lightText = '#8C8C8C';
-                const lightBg = '#F5F7FA';
-
-                // WATERMARK FOR FREE PLAN
-                if (data.userPlan === 'free') {
-                    doc.save();
-                    doc.rotate(-45, { origin: [pageWidth / 2, doc.page.height / 2] });
-                    doc.fontSize(60)
-                       .fillOpacity(0.05)
-                       .fillColor(navy)
-                       .text('MODE GRATUIT', 0, doc.page.height / 2 - 30, {
-                           width: pageWidth,
-                           align: 'center'
-                       });
-                    doc.restore();
+                for (const [g, dr] of [[['Locataire', d.locataire], ['Bailleur', d.bailleur]], [['Logement', d.logement], ['Période', d.periode]]] as [string, string][][]) {
+                    ecrire(g![0], G, y, { t: 9.5, c: gris }); ecrire(dr![0], G + demi, y, { t: 9.5, c: gris });
+                    y = Math.max(ecrire(g![1] || 'Non renseigné', G, y + 14, { t: 11.5, l: demi - 20 }), ecrire(dr![1] || 'Non renseigné', G + demi, y + 14, { t: 11.5, l: L - demi })) + 15;
                 }
 
-                // ─── HEADER ───
-                let y = 40;
-
-                // Logo
-                if (fs.existsSync(LOGO_PATH)) {
-                    doc.image(LOGO_PATH, margin, y - 5, { width: 120 });
-                } else {
-                    doc.fontSize(18).font('Helvetica-Bold').fillColor(navy)
-                        .text('HOPE GESTION', margin, y);
-                    doc.fontSize(8).font('Helvetica').fillColor(mediumText)
-                        .text('Gestion Immobilière Simplifiée', margin, y + 18);
+                y = ecrire(d.phrase, G, y + 16) + 11;
+                ligne(y, trait, 0.5);
+                for (const [nom, valeur] of d.lignes) {
+                    ecrire(nom, G + 14, y + 10, { l: 270 }); ecrire(fcfa(valeur), D - 164, y + 10, { l: 150, droite: true });
+                    y += 32; ligne(y, trait, 0.5);
                 }
+                // Total : cadre fin, sans fond de couleur.
+                y += 14;
+                const lettres = francsEnLettres(d.total);
+                doc.font('Helvetica').fontSize(9.5);
+                const h = 40 + doc.heightOfString(lettres, { width: 290, lineGap: 2 });
+                doc.rect(G, y, L, h).lineWidth(0.8).strokeColor('#3A434A').stroke();
+                ecrire('Total reçu', G + 14, y + 13, { t: 11.5, gras: true, l: 200 });
+                ecrire(lettres, G + 14, y + 30, { t: 9.5, c: gris, l: 290 });
+                ecrire(fcfa(d.total), D - 174, y + h / 2 - 9, { t: 17, gras: true, l: 160, droite: true });
+                y += h + 14;
+                if (d.paiement) y = ecrire(d.paiement, G, y);
 
-                // Date & contact — right side
-                doc.fontSize(9).font('Helvetica').fillColor(mediumText)
-                    .text(`${COMPANY.city}, le ${this.formatDate(new Date())}`, pageWidth - margin - 150, y, { width: 150, align: 'right' })
-                    .text(`Tél: ${COMPANY.phone}`, pageWidth - margin - 150, y + 14, { width: 150, align: 'right' })
-                    .text(COMPANY.email, pageWidth - margin - 150, y + 26, { width: 150, align: 'right' });
+                y += 42;
+                if (d.mention) ecrire(d.mention, G, y, { t: 9, c: gris, l: 204 });
+                let s = ecrire(`Fait ${a.ville ? `à ${a.ville}, ` : ''}le ${jour(d.emisLe)}`, G + demi, y, { t: 10, l: L - demi }) + 2;
+                s = ecrire(`Pour ${a.nom}`, G + demi, s, { t: 10, gras: true, l: L - demi }) + 2;
+                ecrire('Signature et cachet', G + demi, s, { t: 9.5, c: gris, l: L - demi });
 
-                // Separator line
-                y += 45;
-                doc.moveTo(margin, y).lineTo(pageWidth - margin, y).lineWidth(0.5).strokeColor('#DDE1E6').stroke();
-
-                // ─── TITLE BANNER ───
-                y += 15;
-                const bannerWidth = 300;
-                const bannerX = (pageWidth - bannerWidth) / 2;
-                doc.roundedRect(bannerX, y, bannerWidth, 36, 4).fill(navy);
-
-                doc.fontSize(16).font('Helvetica-Bold').fillColor('#FFFFFF')
-                    .text('QUITTANCE DE LOYER', bannerX, y + 6, { width: bannerWidth, align: 'center' });
-                doc.fontSize(10).font('Helvetica').fillColor('#FFFFFF')
-                    .text(`N° QUI-${data.receiptNumber}`, bannerX, y + 22, { width: bannerWidth, align: 'center' });
-
-                y += 50;
-
-                // ─── PARTIES SECTION ───
-                const colWidth = (contentWidth - 15) / 2;
-
-                // Bailleur box
-                doc.roundedRect(margin, y, colWidth, 60, 3).fill(lightBg);
-                doc.fontSize(8).font('Helvetica-Bold').fillColor(navy)
-                    .text('BAILLEUR / GESTIONNAIRE', margin + 10, y + 10);
-                doc.fontSize(10).font('Helvetica').fillColor(darkText)
-                    .text(data.owner.name, margin + 10, y + 22);
-                doc.fontSize(9).font('Helvetica').fillColor(mediumText)
-                    .text(data.owner.address, margin + 10, y + 34);
-                // Le téléphone affiché ici était un numéro fictif (+229 01 02 03 04) : retiré.
-
-                // Locataire box
-                const rightX = margin + colWidth + 15;
-                doc.roundedRect(rightX, y, colWidth, 60, 3).fill(lightBg);
-                doc.fontSize(8).font('Helvetica-Bold').fillColor(navy)
-                    .text('LOCATAIRE', rightX + 10, y + 10);
-                doc.fontSize(10).font('Helvetica').fillColor(darkText)
-                    .text(data.tenant.name, rightX + 10, y + 22);
-                doc.fontSize(9).font('Helvetica').fillColor(mediumText)
-                    .text(data.property.address, rightX + 10, y + 34)
-                    .text(data.tenant.address, rightX + 10, y + 46);
-
-                y += 75;
-
-                // ─── PAYMENT TABLE ───
-                const charges = 0;
-                const total = data.payment.amount + charges;
-
-                // Table header
-                doc.roundedRect(margin, y, contentWidth, 28, 3).fill(navy);
-                doc.fontSize(10).font('Helvetica-Bold').fillColor('#FFFFFF')
-                    .text('Désignation', margin + 12, y + 9)
-                    .text('Montant / Détails', pageWidth - margin - 12 - 150, y + 9, { align: 'right', width: 150 }); // x = bord droit - largeur : la zone était hors page, montants invisibles
-
-                y += 28;
-
-                // Table rows
-                const rows = this.paymentRows(data, charges);
-
-                rows.forEach((row, i) => {
-                    const rowBg = i % 2 === 0 ? '#FAFBFD' : '#FFFFFF';
-                    doc.rect(margin, y, contentWidth, 28).fill(rowBg);
-                    doc.rect(margin, y, contentWidth, 28).lineWidth(0.3).strokeColor('#DDE1E6').stroke();
-
-                    doc.fontSize(10).font('Helvetica-Bold').fillColor(darkText)
-                        .text(row[0], margin + 12, y + 9);
-                    doc.fontSize(10).font('Helvetica').fillColor(darkText)
-                        .text(row[1], pageWidth - margin - 12 - 150, y + 9, { align: 'right', width: 150 });
-                    y += 28;
-                });
-
-                // Total row
-                doc.roundedRect(margin, y, contentWidth, 32, 3).fill('#EBF0F8');
-                doc.fontSize(11).font('Helvetica-Bold').fillColor(navy)
-                    .text('TOTAL PAYÉ', margin + 12, y + 10)
-                    .text(this.formatCurrency(total), pageWidth - margin - 12 - 150, y + 10, { align: 'right', width: 150 });
-
-                y += 45;
-
-                // ─── PAYMENT INFO BAR ───
-                doc.roundedRect(margin, y, contentWidth, 26, 3).fill(lightBg);
-                doc.fontSize(9).font('Helvetica').fillColor(mediumText)
-                    .text('Mode de paiement :', margin + 10, y + 8);
-                doc.font('Helvetica-Bold').fillColor(darkText)
-                    .text(data.payment.method, margin + 85, y + 8);
-                doc.font('Helvetica').fillColor(mediumText)
-                    .text('Date de paiement :', pageWidth / 2 + 10, y + 8);
-                doc.font('Helvetica-Bold').fillColor(darkText)
-                    .text(this.formatDate(data.date), pageWidth / 2 + 90, y + 8);
-
-                if (data.payment.reference) {
-                    y += 20;
-                    doc.fontSize(8).font('Helvetica').fillColor(mediumText)
-                        .text(`Réf. transaction : ${data.payment.reference}`, margin + 10, y + 8);
+                if (d.gratuit) {
+                    doc.font('Helvetica').fontSize(7.5).fillColor(gris).text('Document généré gratuitement via HopeGestion', G, 800, { width: L, align: 'center', lineBreak: false });
                 }
-
-                y += 40;
-
-                // ─── LEGAL MENTION ───
-                doc.fontSize(8).font('Helvetica').fillColor(lightText)
-                    .text(
-                        'Cette quittance annule tous les reçus qui auraient pu être donnés en acompte. ' +
-                        'Elle ne libère le locataire que pour la période indiquée ci-dessus.',
-                        margin, y, { width: contentWidth }
-                    );
-
-                y += 25;
-                doc.moveTo(margin, y).lineTo(pageWidth - margin, y).lineWidth(0.3).strokeColor('#DDE1E6').stroke();
-                y += 15;
-
-                // ─── SIGNATURE ───
-                doc.fontSize(9).font('Helvetica').fillColor(darkText)
-                    .text('Pour valoir ce que de droit.', margin, y);
-                doc.fontSize(10).font('Helvetica-Bold').fillColor(darkText)
-                    .text('Le Gestionnaire', pageWidth - margin - 100, y, { width: 100, align: 'right' });
-
-                y += 35;
-                doc.moveTo(pageWidth - margin - 80, y).lineTo(pageWidth - margin, y).lineWidth(0.5).strokeColor('#CCC').stroke();
-                doc.fontSize(8).font('Helvetica').fillColor(lightText)
-                    .text('(Signature & cachet)', pageWidth - margin - 80, y + 5, { width: 80, align: 'center' });
-
-                // ─── FOOTER BAR ───
-                const footerY = doc.page.height - 35;
-                doc.rect(0, footerY, pageWidth, 35).fill(navy);
-                
-                const footerText = data.userPlan === 'free' 
-                    ? 'Généré gratuitement via HopeGestion — (Passez à HopeGestion Pro pour supprimer ce message)'
-                    : 'Document généré automatiquement par la plateforme HopeGestion — www.hopegestion.com';
-                    
-                doc.fontSize(data.userPlan === 'free' ? 8 : 7).font(data.userPlan === 'free' ? 'Helvetica-Bold' : 'Helvetica').fillColor('#FFFFFF')
-                    .text(
-                        footerText,
-                        0, footerY + 13, { align: 'center', width: pageWidth }
-                    );
-
                 doc.end();
-                stream.on('finish', resolve);
-                stream.on('error', reject);
-
-            } catch (error) {
-                reject(error);
-            }
+            } catch (e) { reject(e); }
         });
-    }
-
-    // ============================================================================
-    // HELPER METHODS
-    // ============================================================================
-
-    /** Lignes du tableau de la quittance ; mention des versements si l'échéance a été réglée en plusieurs fois. */
-    paymentRows(data: ReceiptData, charges = 0): [string, string][] {
-        const rows: [string, string][] = [
-            ['Période concernée', data.payment.period],
-            ['Loyer Principal', this.formatCurrency(data.payment.amount)],
-            ['Charges locatives', this.formatCurrency(charges)],
-        ];
-        if (data.payment.installments > 1) {
-            rows.push(['Modalité de règlement', `Réglé en ${data.payment.installments} versements`]);
-        }
-        return rows;
-    }
-
-    private formatCurrency(amount: number): string {
-        // Replace narrow no-break space (U+202F) and no-break space (U+00A0) with regular space
-        return new Intl.NumberFormat('fr-FR', {
-            style: 'currency',
-            currency: 'XOF'
-        }).format(amount).replace(/[\u202F\u00A0]/g, ' ');
-    }
-
-    private formatDate(date: Date): string {
-        return new Intl.DateTimeFormat('fr-FR', {
-            day: '2-digit',
-            month: 'long',
-            year: 'numeric'
-        }).format(date);
-    }
-
-    private formatPeriod(date: Date): string {
-        return new Intl.DateTimeFormat('fr-FR', {
-            month: 'long',
-            year: 'numeric'
-        }).format(date);
-    }
-
-    private getPaymentMethodLabel(method: string): string {
-        const labels: Record<string, string> = {
-            'especes': 'Espèces',
-            'mobile_money': 'Mobile Money',
-            'virement': 'Virement bancaire',
-            'cheque': 'Chèque',
-            'carte': 'Carte bancaire'
-        };
-        return labels[method] || method;
     }
 }
 
-// Export singleton
 export const receiptService = new ReceiptService();

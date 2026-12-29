@@ -1,151 +1,191 @@
 /**
- * Tests unitaires — ReceiptService : montant de la quittance.
+ * Tests unitaires — ReceiptService : type de document, montants, période, PDF et nom de fichier.
  *
- * Échéance soldée → total de l'échéance + mention des versements ; paiement sans
- * échéance ou échéance non soldée → montant du paiement seul (inchangé).
- * La génération PDF elle-même (mise en page) n'est pas testée, mais le nom de
- * fichier produit par `generateReceipt` l'est (voir describe dédié) : ces fichiers
- * sont servis sans authentification (`/uploads`), leur nom doit donc être un jeton
- * aléatoire, pas un timestamp devinable (Date.now()).
+ * Règle la plus importante : « Quittance de loyer » seulement quand la période est entièrement payée. Un acompte
+ * qui sortirait en quittance libérerait le locataire d'une somme encore due.
  */
 
 jest.mock('../../db/database', () => ({
     __esModule: true,
-    default: { query: jest.fn() },
+    default: { query: jest.fn(), connect: jest.fn() },
 }));
 
+import fs from 'fs-extra';
 import pool from '../../db/database';
-import { receiptService } from '../../services/ReceiptService';
+import { receiptService, jour } from '../../services/ReceiptService';
+import { COULEUR_DEFAUT, couleurLisible, erreurLogo } from '../../services/IdentiteAgenceService';
+import { francsEnLettres, nombreEnLettres } from '../../utils/montantEnLettres';
 
-/** Ligne SQL de getReceiptData : échéance de 185 000 soldée par 50 000 puis 135 000. */
-function row(overrides: Record<string, unknown> = {}) {
-    return {
-        payment_id: 101,
-        montant: '135000.00',
-        date_paiement: '2026-09-15T12:00:00.000Z',
-        mode_paiement: 'especes',
-        reference_transaction: null,
-        period_description: 'Loyer 9/2026',
-        due_date: '2026-09-05T12:00:00.000Z',
-        schedule_id: 12,
-        schedule_total: '185000.00',
-        schedule_paid: '185000.00',
-        schedule_status: 'paid',
-        schedule_statut: 'paye',
-        schedule_payments_count: '2', // COUNT(*) → bigint → chaîne
-        lease_id: 8,
-        monthly_rent: '185000.00',
-        lease_start: '2026-01-01T12:00:00.000Z',
-        tenant_last_name: 'Dossou',
-        tenant_first_name: 'Afi',
-        tenant_address: null,
-        building_name: 'Résidence A',
-        building_address: 'Cotonou',
-        lot_number: 'A1',
-        lot_type: 'appartement',
-        owner_name: 'Propriétaire',
-        owner_address: 'Adresse du propriétaire',
-        user_plan_name: 'pro',
-        ...overrides,
-    };
-}
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-const loyer = (rows: [string, string][]) => rows.find(([label]) => label === 'Loyer Principal')![1];
-const modalite = (rows: [string, string][]) => rows.find(([label]) => label === 'Modalité de règlement');
+/** Ligne SQL de duPaiement : échéance de 185 000 soldée par 50 000 puis 135 000. */
+const ligne = (o: Record<string, unknown> = {}) => ({
+    id: 101, montant: '135000.00', type: 'loyer', statut: 'valide', mode_paiement: 'especes', reference_transaction: null, loyer_du: null,
+    date_paiement: '2027-01-04', periode: null, cree_le: '2027-01-04', schedule_id: 12, total_amount: '185000.00', amount_paid: '185000.00',
+    schedule_status: 'paid', schedule_statut: 'paye', due_date: '2026-12-05', rang: '2', cumul: '185000.00', suivants: '0',
+    owner_id: 1, loyer_actuel: '180000.00', charges_mensuelles: '5000.00', frequence_paiement: null, type_contrat: 'location',
+    locataire: 'Afi Dossou', bailleur: 'Paul Mensah', lot_type: 'Appartement', ref_lot: 'A1', est_immeuble_entier: false,
+    immeuble: 'Résidence A', quartier: 'Zongo', ville: 'Bohicon', formule: 'pro', ...o,
+});
+const libre = (o: Record<string, unknown> = {}) => ligne({
+    schedule_id: null, total_amount: null, amount_paid: null, schedule_status: null, schedule_statut: null, due_date: null,
+    montant: '180000.00', cumul: '180000.00', rang: '1', loyer_du: '180000.00', ...o,
+});
+const identite = { nom: 'Agence Test', adresse: null, ville: null, telephone: null, email: null, couleur: COULEUR_DEFAUT, logo: null };
 
-describe('ReceiptService — montant de la quittance', () => {
-    it('échéance soldée en 2 versements : total de l\'échéance + « Réglé en 2 versements »', () => {
-        const data = receiptService.buildReceiptData(row(), 101);
-
-        expect(data.payment.amount).toBe(185000);
-        expect(data.payment.installments).toBe(2);
-
-        const rows = receiptService.paymentRows(data);
-        expect(loyer(rows)).toMatch(/185 000/);
-        expect(modalite(rows)).toEqual(['Modalité de règlement', 'Réglé en 2 versements']);
+describe('ReceiptService — paiement lié à une échéance', () => {
+    it('soldée en 2 versements : quittance du total, avec loyer et charges séparés', () => {
+        const d = receiptService.construire(ligne());
+        expect(d.titre).toBe('Quittance de loyer');
+        expect(d.total).toBe(185000);
+        expect(d.lignes).toEqual([['Loyer', 180000], ['Charges locatives', 5000]]);
+        expect(d.paiement).toBe('Payé en 2 versements, le dernier en espèces le 4 janvier 2027.');
     });
 
-    it('échéance soldée en un seul versement : total, sans mention', () => {
-        const data = receiptService.buildReceiptData(
-            row({ montant: '185000.00', schedule_payments_count: '1' }), 101);
-
-        expect(data.payment.amount).toBe(185000);
-        expect(data.payment.installments).toBe(1);
-        expect(modalite(receiptService.paymentRows(data))).toBeUndefined();
+    it("la période est celle de l'échéance, pas le mois du paiement", () => {
+        const d = receiptService.construire(ligne());
+        expect(d.periode).toBe('Du 1er au 31 décembre 2026');
+        expect(d.mois).toBe('Décembre 2026');
     });
 
     it.each([
-        ['status = paid seul', { schedule_statut: 'en_attente', schedule_paid: '0.00' }],
-        ['statut = paye seul (POST /api/paiements)', { schedule_status: 'pending', schedule_paid: '0.00' }],
-        ['amount_paid >= total seul', { schedule_status: 'pending', schedule_statut: 'en_attente' }],
-    ])('soldée selon la règle à deux colonnes : %s', (_label, overrides) => {
-        expect(receiptService.buildReceiptData(row(overrides), 101).payment.amount).toBe(185000);
+        ['status = paid seul', { schedule_statut: 'en_attente', amount_paid: '0.00' }],
+        ['statut = paye seul', { schedule_status: 'pending', amount_paid: '0.00' }],
+        ['montant atteint seul', { schedule_status: 'pending', schedule_statut: 'en_attente' }],
+    ])('soldée selon la règle à deux colonnes : %s', (_l, o) => {
+        expect(receiptService.construire(ligne(o)).total).toBe(185000);
     });
 
-    it('échéance non soldée (acompte, ex. paiement en ligne partiel) : montant du paiement seul', () => {
-        const data = receiptService.buildReceiptData(row({
-            montant: '50000.00',
-            schedule_paid: '50000.00',
-            schedule_status: 'partial',
-            schedule_statut: 'partiel',
-            schedule_payments_count: '1',
-        }), 101);
-
-        expect(data.payment.amount).toBe(50000);
-        expect(data.payment.installments).toBe(1);
-        expect(modalite(receiptService.paymentRows(data))).toBeUndefined();
+    it('acompte : reçu du seul montant versé, avec le reste à payer', () => {
+        const d = receiptService.construire(ligne({ montant: '50000', cumul: '50000', amount_paid: '50000', rang: '1', schedule_status: 'partial', schedule_statut: 'partiel' }));
+        expect(d.titre).toBe('Reçu de paiement');
+        expect(d.total).toBe(50000);
+        expect(d.phrase).toContain('Il reste 135 000 FCFA');
+        expect(d.mention).toContain('ne vaut pas quittance');
     });
 
-    it('paiement sans échéance : montant du paiement, inchangé', () => {
-        const data = receiptService.buildReceiptData(row({
-            montant: '90000.00',
-            schedule_id: null,
-            schedule_total: null,
-            schedule_paid: null,
-            schedule_status: null,
-            schedule_statut: null,
-            schedule_payments_count: '0',
-        }), 101);
-
-        expect(data.payment.amount).toBe(90000);
-        expect(data.payment.installments).toBe(1);
-        expect(loyer(receiptService.paymentRows(data))).toMatch(/90 000/);
-        expect(modalite(receiptService.paymentRows(data))).toBeUndefined();
+    it("premier versement d'une échéance soldée depuis : reste un reçu", () => {
+        const d = receiptService.construire(ligne({ montant: '50000', cumul: '50000', rang: '1', suivants: '1' }));
+        expect(d.titre).toBe('Reçu de paiement');
+        expect(d.phrase).toContain('135 000 FCFA');
     });
 
-    it('la requête lit le total de l\'échéance et compte ses paiements valides', async () => {
-        (pool.query as jest.Mock).mockResolvedValueOnce({ rows: [row()] });
+    it('échéance de vente : jamais de quittance de loyer', () => {
+        const d = receiptService.construire(ligne({ type_contrat: 'vente' }));
+        expect(d.titre).toBe('Reçu de paiement');
+        expect(d.lignes).toEqual([['Échéance', 185000]]);
+    });
 
-        const data = await (receiptService as any).getReceiptData(101);
-
-        const sql = String((pool.query as jest.Mock).mock.calls[0][0]);
-        expect(sql).toMatch(/ps\.total_amount as schedule_total/);
-        expect(sql).toMatch(/COUNT\(\*\) FROM payments p2\s+WHERE p2\.schedule_id = ps\.id/);
-        expect(sql).toMatch(/COALESCE\(p2\.statut, 'valide'\) = 'valide'/);
-        expect(data.payment.amount).toBe(185000);
-        expect(data.payment.installments).toBe(2);
+    it('échéance hebdomadaire : date de l\'échéance, pas un mois entier', () => {
+        expect(receiptService.construire(ligne({ frequence_paiement: 'hebdomadaire' })).periode).toBe('Échéance du 5 décembre 2026');
     });
 });
 
-describe('ReceiptService — nom de fichier (jeton aléatoire, pas de timestamp devinable)', () => {
-    it("generateReceipt produit une URL avec un jeton hexadécimal de 32 caractères, pas Date.now()", async () => {
-        (pool.query as jest.Mock)
-            .mockResolvedValueOnce({ rows: [row()] }) // getReceiptData
-            .mockResolvedValueOnce({ rows: [] });      // UPDATE payments SET quittance_url
+describe('ReceiptService — paiement sans échéance', () => {
+    it('loyer complet : quittance du mois choisi', () => {
+        const d = receiptService.construire(libre({ periode: '2026-12-01' }));
+        expect(d.titre).toBe('Quittance de loyer');
+        expect(d.periode).toBe('Du 1er au 31 décembre 2026');
+        expect(d.phrase).toBe('Le loyer de cette période a été payé en totalité.');
+    });
 
-        // La génération PDF réelle (mise en page, écriture disque) n'est pas
-        // l'objet de ce test : seul le nom de fichier produit nous intéresse ici.
-        jest.spyOn(receiptService as any, 'createPDF').mockResolvedValue(undefined);
+    it('sans mois choisi (anciens paiements) : mois du paiement', () => {
+        expect(receiptService.construire(libre()).mois).toBe('Janvier 2027');
+    });
 
+    it('acompte, puis solde : reçu puis quittance', () => {
+        const un = receiptService.construire(libre({ montant: '80000', cumul: '80000' }));
+        expect(un.titre).toBe('Reçu de paiement');
+        expect(un.phrase).toContain('100 000 FCFA');
+        const deux = receiptService.construire(libre({ montant: '100000', cumul: '180000', rang: '2' }));
+        expect(deux.titre).toBe('Quittance de loyer');
+        expect(deux.total).toBe(180000);
+    });
+
+    it('loyer, charges et surplus : le surplus est une avance', () => {
+        expect(receiptService.construire(libre({ montant: '200000', cumul: '200000' })).lignes)
+            .toEqual([['Loyer', 180000], ['Charges locatives', 5000], ['Avance sur les loyers suivants', 15000]]);
+    });
+
+    it('ancien paiement inférieur au loyer actuel : reçu, sans inventer un reste à payer', () => {
+        const d = receiptService.construire(libre({ montant: '150000', cumul: '150000', loyer_du: null }));
+        expect(d.titre).toBe('Reçu de paiement');
+        expect(d.phrase).not.toContain('reste');
+    });
+
+    it.each([['charges', 'Charges locatives'], ['caution', 'Caution']])('%s : reçu, jamais quittance', (type, libelle) => {
+        const d = receiptService.construire(libre({ type }));
+        expect(d.titre).toBe('Reçu de paiement');
+        expect(d.lignes[0]![0]).toBe(libelle);
+    });
+
+    it('le mode de paiement et la référence sont ceux du paiement', () => {
+        expect(receiptService.construire(libre({ mode_paiement: 'mobile_money', reference_transaction: 'MM-9' })).paiement)
+            .toBe('Payé par Mobile Money le 4 janvier 2027. Référence : MM-9.');
+    });
+});
+
+describe('ReceiptService — PDF et fichier', () => {
+    it.each([['sans logo', null], ['avec logo', PNG]])('crée un PDF %s, sur une page', async (_l, logo) => {
+        const pdf = await receiptService.creerPdf(receiptService.construire(ligne()), { ...identite, logo });
+        expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+        expect(pdf.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(1);
+    });
+
+    it('nom de fichier aléatoire, enregistré sur le paiement', async () => {
+        jest.spyOn(fs, 'writeFile').mockImplementation(async () => undefined);
+        const q = pool.query as jest.Mock;
+        q.mockResolvedValueOnce({ rows: [ligne()] }).mockResolvedValueOnce({ rows: [{ compte: 'Agence Test' }] }).mockResolvedValueOnce({ rows: [] });
         const url = await receiptService.generateReceipt(101);
+        expect(url).toMatch(/^\/uploads\/receipts\/quittance_101_[0-9a-f]{32}\.pdf$/);
+        const [sql, params] = q.mock.calls[q.mock.calls.length - 1];
+        expect(String(sql)).toMatch(/UPDATE payments SET quittance_url/);
+        expect(params[0]).toBe(url);
+    });
 
-        expect(url).toMatch(/^\/uploads\/receipts\/quittance_.+_[0-9a-f]{32}\.pdf$/);
+    it("avec un propriétaire : son contexte est posé avant de lire le paiement", async () => {
+        jest.spyOn(fs, 'writeFile').mockImplementation(async () => undefined);
+        const appels: string[] = [];
+        const client = { release: jest.fn(), query: jest.fn(async (sql: string) => {
+            appels.push(sql);
+            return { rows: /FROM payments p\s/.test(sql) ? [ligne()] : /owner_user/.test(sql) ? [{ compte: 'Agence Test' }] : [] };
+        }) };
+        (pool.connect as jest.Mock).mockResolvedValueOnce(client);
+        await receiptService.generateReceipt(101, 1);
+        expect(appels[1]).toContain('app.current_owner_id');
+        expect(client.release).toHaveBeenCalled();
+    });
 
-        // Dernier appel = l'UPDATE (ce fichier ne réinitialise pas les mocks entre
-        // tests ; `mock.calls` peut donc déjà contenir des appels des tests précédents).
-        const calls = (pool.query as jest.Mock).mock.calls;
-        const [updateSql, updateParams] = calls[calls.length - 1];
-        expect(String(updateSql)).toMatch(/UPDATE payments SET quittance_url/);
-        expect(updateParams[0]).toBe(url);
+    it('paiement annulé : pas de document', async () => {
+        await expect(receiptService.duPaiement({ query: async () => ({ rows: [ligne({ statut: 'annule' })] }) }, 101)).rejects.toMatchObject({ statusCode: 409 });
+    });
+});
+
+describe('Outils de la quittance', () => {
+    it.each([
+        [21, 'vingt et un'], [71, 'soixante et onze'], [80, 'quatre-vingts'], [81, 'quatre-vingt-un'], [91, 'quatre-vingt-onze'], [99, 'quatre-vingt-dix-neuf'],
+        [200, 'deux cents'], [201, 'deux cent un'], [1000, 'mille'], [80000, 'quatre-vingt mille'], [200000, 'deux cent mille'],
+        [88725, 'quatre-vingt-huit mille sept cent vingt-cinq'], [2300000, 'deux millions trois cent mille'], [200000000, 'deux cents millions'],
+    ])('%i en lettres', (n, attendu) => expect(nombreEnLettres(n)).toBe(attendu));
+
+    it('« de » seulement après un million rond', () => {
+        expect(francsEnLettres(2000000)).toBe('Deux millions de francs CFA');
+        expect(francsEnLettres(85000)).toBe('Quatre-vingt-cinq mille francs CFA');
+    });
+
+    it('premier du mois', () => expect(jour('2026-12-01')).toBe('1er décembre 2026'));
+
+    it('couleur trop claire refusée', () => {
+        expect(couleurLisible(COULEUR_DEFAUT)).toBe(true);
+        expect(couleurLisible('#FFE066')).toBe(false);
+    });
+
+    it('logo : PNG lisible seulement, et pas une image géante', () => {
+        expect(erreurLogo(PNG)).toBeNull();
+        expect(erreurLogo('data:image/svg+xml;base64,PHN2Zz4=')).not.toBeNull();
+        expect(erreurLogo('data:image/png;base64,' + Buffer.from('pas une image, mais assez longue pour passer').toString('base64'))).not.toBeNull();
+        const geant = Buffer.from(PNG.split(',')[1]!, 'base64');
+        geant.writeUInt32BE(50000, 16);
+        expect(erreurLogo('data:image/png;base64,' + geant.toString('base64'))).toContain('trop grand');
     });
 });

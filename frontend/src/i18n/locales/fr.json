@@ -73,7 +73,7 @@
     "colReference": "Référence",
     "selectTenant": "Veuillez sélectionner un locataire",
     "noActiveLease": "Ce locataire n'a pas de bail actif",
-    "paymentSavedReceipt": "Paiement enregistré — quittance téléchargée pour {{name}}",
+    "paymentSavedReceipt": "Paiement enregistré — document téléchargé pour {{name}}",
     "saveError": "Erreur lors de l'enregistrement",
     "schedulesGenerated": "{{count}} échéances générées avec succès",
     "generateError": "Erreur lors de la génération",
@@ -81,7 +81,10 @@
     "generatingInProgress": "Génération en cours...",
     "confirmGeneration": "Confirmer la génération",
     "generateModalBody": "Cette action va générer les échéances de loyer pour tous les baux actifs de {{period}}.",
-    "generateModalNote": "ℹ️ Les quittances déjà existantes pour ce mois ne seront pas dupliquées."
+    "generateModalNote": "ℹ️ Les quittances déjà existantes pour ce mois ne seront pas dupliquées.",
+    "periodPaid": "Mois payé",
+    "periodPaidHint": "Le mois inscrit sur la quittance",
+    "paymentSavedNoPdf": "Paiement enregistré. Le document est disponible dans Quittances."
   },
   "properties": {
     "assignShort": "Attribuer",
@@ -638,7 +641,8 @@
       "profile": "Mon Profil",
       "preferences": "Préférences",
       "notifications": "Notifications",
-      "security": "Sécurité"
+      "security": "Sécurité",
+      "receipt": "Ma quittance"
     },
     "personalInfo": "Informations Personnelles",
     "name": "Nom",
@@ -670,7 +674,30 @@
     "pwdMismatch": "Les mots de passe ne correspondent pas",
     "pwdTooShort": "Le nouveau mot de passe doit contenir au moins 6 caractères",
     "pwdChanged": "Mot de passe modifié avec succès",
-    "pwdError": "Erreur lors du changement de mot de passe"
+    "pwdError": "Erreur lors du changement de mot de passe",
+    "receipt": {
+      "title": "Ma quittance",
+      "subtitle": "L'en-tête imprimé sur vos quittances et vos reçus de loyer.",
+      "loadError": "Vos réglages de quittance n'ont pas pu être chargés. Rechargez la page.",
+      "readOnly": "Seul le compte principal de l'agence peut modifier ces informations.",
+      "name": "Nom de l'agence ou du gestionnaire",
+      "address": "Adresse",
+      "city": "Ville",
+      "phone": "Téléphone",
+      "email": "Email",
+      "logo": "Logo",
+      "addLogo": "Ajouter un logo",
+      "changeLogo": "Changer le logo",
+      "removeLogo": "Retirer",
+      "logoHint": "Facultatif. Sans logo, le nom de votre agence sert d'en-tête.",
+      "logoError": "Cette image n'a pas pu être lue. Essayez un fichier PNG ou JPG.",
+      "color": "Couleur du nom",
+      "otherColor": "Autre couleur",
+      "colorHint": "Le reste du document reste en noir et gris.",
+      "example": "Voir un exemple",
+      "save": "Enregistrer",
+      "saved": "En-tête de quittance enregistré"
+    }
   },
   "messaging": {
     "attachFile": "Joindre un fichier",

@@ -38,6 +38,8 @@ export interface CreatePaymentData {
     reference?: string;
     type?: string;
     description?: string;
+    /** Mois payé, « AAAA-MM » : distinct de la date du paiement. */
+    periode?: string;
 }
 
 // Deux jeux de noms acceptés : ceux du web (FinanceSchedules.tsx → payment_method,
@@ -60,7 +62,8 @@ const SELECT_PAYMENTS_FIELDS = `
     p.id, p.lease_id, p.schedule_id,
     p.montant as amount, p.date_paiement as payment_date,
     p.mode_paiement as payment_method, p.reference_transaction as reference,
-    p.type, p.statut, p.description, p.created_at, p.owner_id, p.quittance_url
+    p.type, p.statut, p.description, p.created_at, p.owner_id, p.quittance_url,
+    COALESCE((SELECT ps.due_date FROM payment_schedules ps WHERE ps.id = p.schedule_id), p.periode, p.date_paiement)::text as periode
 `;
 
 // ── Service ───────────────────────────────────────────────────────────────────
@@ -165,16 +168,16 @@ export class FinanceService {
             const insertRes = await dbClient.query(`
                 INSERT INTO payments (
                     lease_id, schedule_id, montant, date_paiement,
-                    mode_paiement, reference_transaction, type, description, created_by, owner_id
+                    mode_paiement, reference_transaction, type, description, created_by, owner_id, periode, loyer_du
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, (SELECT loyer_actuel FROM leases WHERE id = $1))
                 RETURNING id, lease_id, schedule_id, montant as amount, date_paiement as payment_date,
                           mode_paiement as payment_method, reference_transaction as reference,
                           type, statut, description, created_at
             `, [
                 data.lease_id, data.schedule_id, data.amount, data.payment_date || new Date(),
                 data.payment_method || 'especes', data.reference, data.type || 'loyer',
-                data.description, userId, ownerId,
+                data.description, userId, ownerId, data.periode ? `${data.periode}-01` : null,
             ]);
 
             const payment = insertRes.rows[0];
@@ -365,6 +368,9 @@ export class FinanceService {
                 (SELECT p.quittance_url FROM payments p
                  WHERE p.schedule_id = ps.id AND p.statut = 'valide'
                  ORDER BY p.date_paiement DESC, p.created_at DESC LIMIT 1) as quittance_url,
+                (SELECT p.id FROM payments p
+                 WHERE p.schedule_id = ps.id AND p.statut = 'valide'
+                 ORDER BY p.id DESC LIMIT 1) as dernier_paiement_id,
                 (SELECT rpt.status FROM rent_payment_transactions rpt
                  WHERE rpt.schedule_id = ps.id ORDER BY rpt.created_at DESC LIMIT 1) as online_payment_status,
                 (SELECT rpt.paid_at FROM rent_payment_transactions rpt
@@ -488,7 +494,7 @@ export class FinanceService {
             let receiptUrl: string | null = null;
             if (estSoldee) {
                 try {
-                    receiptUrl = await receiptService.generateReceipt(paymentId);
+                    receiptUrl = await receiptService.generateReceipt(paymentId, schedule.owner_id);
                 } catch (err) {
                     console.error('Error generating receipt:', err);
                 }

@@ -11,12 +11,14 @@
 import React, { useState, useEffect } from 'react';
 import {
   User, Bell, Lock, Globe, Moon, Sun, Save, Smartphone, Mail,
-  ChevronRight, Shield, Loader2, Check, Camera, MessageCircle, SlidersHorizontal
+  ChevronRight, Shield, Loader2, Check, Camera, MessageCircle, SlidersHorizontal, Receipt
 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
+import MaQuittance from '../components/parametres/MaQuittance';
 import { useUser } from '../contexts/UserContext';
 import { accountApi } from '../api/accountApi';
 import { getToken } from '../api/authApi';
@@ -25,13 +27,16 @@ import { resolveFileUrl } from '../utils/fileUrl';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 
-type Tab = 'profil' | 'preferences' | 'notifications' | 'securite';
+type Tab = 'profil' | 'preferences' | 'notifications' | 'quittance' | 'securite';
 
 const Parametres: React.FC = () => {
-  const { refreshUser } = useUser();
+  const { user, refreshUser } = useUser();
   const { t, i18n } = useTranslation();
 
-  const [activeTab, setActiveTab] = useState<Tab>('profil');
+  // Les locataires et les propriétaires n'éditent pas de quittances.
+  const editeQuittances = !!user && !['proprietaire', 'locataire'].includes(user.userType);
+  const [params] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<Tab>(params.get('onglet') === 'quittance' ? 'quittance' : 'profil');
   const [loading, setLoading] = useState(true);
   const [savingAll, setSavingAll] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
@@ -189,9 +194,9 @@ const Parametres: React.FC = () => {
     </div>
   );
 
-  // Le bouton « Enregistrer » global ne concerne pas l'onglet Sécurité
-  // (qui a son propre bouton de validation du mot de passe).
-  const showSaveButton = activeTab !== 'securite';
+  // Le bouton « Enregistrer » global ne concerne ni l'onglet Sécurité ni « Ma quittance »
+  // (chacun a son propre bouton de validation).
+  const showSaveButton = activeTab !== 'securite' && activeTab !== 'quittance';
 
   return (
     <motion.div
@@ -232,6 +237,7 @@ const Parametres: React.FC = () => {
                 { id: 'profil', icon: User, label: t('settings.tabs.profile') },
                 { id: 'preferences', icon: SlidersHorizontal, label: t('settings.tabs.preferences') },
                 { id: 'notifications', icon: Bell, label: t('settings.tabs.notifications') },
+                ...(editeQuittances ? [{ id: 'quittance', icon: Receipt, label: t('settings.tabs.receipt') }] : []),
                 { id: 'securite', icon: Shield, label: t('settings.tabs.security') },
               ] as { id: Tab; icon: any; label: string }[]).map((item) => (
                 <button
@@ -258,6 +264,13 @@ const Parametres: React.FC = () => {
         {/* Contenu */}
         <div className="flex-1 min-w-0">
           <AnimatePresence mode="wait">
+
+            {/* ── MA QUITTANCE ── */}
+            {activeTab === 'quittance' && editeQuittances && (
+              <motion.div key="quittance" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
+                <MaQuittance />
+              </motion.div>
+            )}
 
             {/* ── PROFIL ── */}
             {activeTab === 'profil' && (

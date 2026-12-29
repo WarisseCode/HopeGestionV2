@@ -7,14 +7,15 @@ import {
   Eye,
   RefreshCw,
   CheckCircle,
-  Clock
+  Clock,
+  Palette
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
 import Select from '../components/ui/Select';
 import Modal from '../components/ui/Modal';
-import { generateQuittancePDF } from '../utils/pdfGenerator';
 import { financeApi } from '../api/financeApi';
 import { quittanceApi } from '../api/quittanceApi';
 import type { ManualQuittance } from '../api/quittanceApi';
@@ -96,13 +97,12 @@ const Quittances: React.FC = () => {
       const data = res.payments;
       const formatted = data.map((p: any) => ({
         id: p.id,
-        numero: p.reference || `QUI-${new Date(p.payment_date).getFullYear()}-${p.id.toString().padStart(3, '0')}`,
+        // Même numéro que sur le document (ReceiptService)
+        numero: `QUI-${new Date(p.payment_date).getFullYear()}-${p.id.toString().padStart(3, '0')}`,
         locataire: `${p.locataire_prenoms || ''} ${p.locataire_nom || ''}`.trim() || 'Locataire sc.',
-        proprietaire: p.proprietaire_nom || undefined,
-        proprietaireAdresse: p.proprietaire_adresse || undefined,
-        proprietaireTel: p.proprietaire_tel || undefined,
         bien: p.reference_bail || 'Bail inconnu',
-        periode: new Date(p.payment_date).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }),
+        // Mois payé, et non mois du paiement ; en UTC pour ne pas reculer d'un jour selon le fuseau.
+        periode: new Date(p.periode || p.payment_date).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
         montant: parseFloat(p.amount),
         dateEmission: p.payment_date,
         statut: 'Payé',
@@ -194,20 +194,9 @@ const Quittances: React.FC = () => {
         montant: formData.montant,
         date_emission: formData.dateEmission,
       });
-      // Génère le PDF à partir de la quittance enregistrée (numéro officiel).
-      await generateQuittancePDF({
-        id: String(saved.id),
-        numero: saved.numero,
-        locataire: saved.locataire_name,
-        proprietaire: saved.proprietaire_name,
-        proprietaireAdresse: saved.proprietaire_adresse,
-        proprietaireTel: saved.proprietaire_tel,
-        bien: saved.bien,
-        periode: saved.periode,
-        montant: Number(saved.montant),
-        datePaiement: saved.date_emission,
-      });
-      toast.success("Quittance enregistrée et PDF généré");
+      // Enregistrée : un échec du PDF ne doit pas faire croire l'inverse (et pousser à la saisir deux fois).
+      await quittanceApi.pdfSaisie(saved.id, 'download').catch(() => toast.error("Quittance enregistrée, mais le PDF n'a pas pu être téléchargé. Retrouvez-la dans la liste."));
+      toast.success("Quittance enregistrée");
       closeModal();
       loadManual();
     } catch (error: any) {
@@ -215,19 +204,13 @@ const Quittances: React.FC = () => {
     }
   };
 
-  const downloadManual = async (q: ManualQuittance, mode: 'preview' | 'download') => {
-    await generateQuittancePDF({
-      id: String(q.id),
-      numero: q.numero,
-      locataire: q.locataire_name,
-      proprietaire: q.proprietaire_name,
-      proprietaireAdresse: q.proprietaire_adresse,
-      proprietaireTel: q.proprietaire_tel,
-      bien: q.bien,
-      periode: q.periode,
-      montant: Number(q.montant),
-      datePaiement: q.date_emission,
-    }, mode);
+  const sortir = async (action: Promise<void>, message?: string) => {
+    try {
+      await action;
+      if (message) toast.success(message);
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
   };
 
   return (
@@ -242,6 +225,10 @@ const Quittances: React.FC = () => {
             <RefreshCw size={18} />
             Actualiser
           </Button>
+          {canWrite && <Link to="/dashboard/parametres?onglet=quittance" className="btn btn-ghost flex items-center gap-2">
+            <Palette size={18} />
+            Personnaliser
+          </Link>}
           {canWrite && <Button
             variant="primary"
             onClick={openModal}
@@ -353,12 +340,12 @@ const Quittances: React.FC = () => {
                         <td className="p-4 text-right">
                           <div className="flex items-center justify-end gap-1">
                            <Button variant="ghost" size="sm" title="Voir la quittance"
-                            onClick={async () => { await generateQuittancePDF(quittance, 'preview'); }}
+                            onClick={() => sortir(quittanceApi.pdfPaiement(quittance.id, 'preview'))}
                             className="text-teal-600 hover:bg-teal-50">
                             <Eye size={18} />
                            </Button>
                            <Button variant="ghost" size="sm" title="Télécharger PDF"
-                            onClick={async () => { await generateQuittancePDF(quittance, 'download'); toast.success(`Quittance pour ${quittance.locataire} téléchargée !`); }}
+                            onClick={() => sortir(quittanceApi.pdfPaiement(quittance.id, 'download'), `Document de ${quittance.locataire} téléchargé`)}
                             className="text-primary hover:bg-primary/10">
                             <Download size={18} />
                            </Button>
@@ -427,12 +414,12 @@ const Quittances: React.FC = () => {
                         <td className="p-4 text-right">
                           <div className="flex items-center justify-end gap-1">
                            <Button variant="ghost" size="sm" title="Voir la quittance"
-                            onClick={() => downloadManual(q, 'preview')}
+                            onClick={() => sortir(quittanceApi.pdfSaisie(q.id, 'preview'))}
                             className="text-teal-600 hover:bg-teal-50">
                             <Eye size={18} />
                            </Button>
                            <Button variant="ghost" size="sm" title="Télécharger PDF"
-                            onClick={async () => { await downloadManual(q, 'download'); toast.success(`Quittance ${q.numero} téléchargée !`); }}
+                            onClick={() => sortir(quittanceApi.pdfSaisie(q.id, 'download'), `Quittance ${q.numero} téléchargée`)}
                             className="text-primary hover:bg-primary/10">
                             <Download size={18} />
                            </Button>

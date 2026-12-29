@@ -27,6 +27,8 @@ export interface CreatePaymentData {
     reference?: string;
     type: string;
     description?: string;
+    /** Mois payé, « AAAA-MM ». */
+    periode?: string;
 }
 
 export interface BaseStats {

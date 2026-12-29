@@ -4,13 +4,17 @@
 // Isolation multi-tenant par filtrage owner explicite (manual_quittances n'a pas de policy RLS).
 
 import { Router, Response } from 'express';
-import { body } from 'express-validator';
+import { body, param } from 'express-validator';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import permissions from '../middleware/permissionMiddleware';
 import { tenantGuard } from '../middleware/tenantGuard';
 import { validate } from '../middleware/validate';
 // Filtre d'isolation par propriétaire : version unique et testée (utils/ownerScope.ts).
-import { getEffectiveOwnerIds } from '../utils/ownerScope';
+import { getEffectiveOwnerIds, getValidOwnerIds } from '../utils/ownerScope';
+import { resolveAgencyUserId } from '../utils/templateAgency';
+import { avecProprietaire } from '../services/RappelsLoyerService';
+import { receiptService, DocumentLoyer } from '../services/ReceiptService';
+import { COULEUR_DEFAUT, IdentiteAgence, couleurLisible, enregistrerIdentite, erreurLogo, identiteDuCompte } from '../services/IdentiteAgenceService';
 
 const router = Router();
 
@@ -97,5 +101,96 @@ router.post('/', permissions.canWrite('finance'), tenantGuard, validate(createRu
         res.status(500).json({ message: 'Erreur serveur' });
     }
 });
+
+// ── Identité de l'agence et PDF ──────────────────────────────────────────────
+
+const texte = (champ: string, max: number, message: string) =>
+    body(champ).optional({ nullable: true }).isString().withMessage(message).bail().trim().isLength({ max }).withMessage(message);
+const identiteRules = [
+    body('nom').isString().withMessage("Indiquez le nom de l'agence").bail().trim().isLength({ min: 2, max: 120 }).withMessage("Le nom de l'agence doit contenir entre 2 et 120 caractères"),
+    texte('adresse', 200, 'Adresse trop longue'), texte('ville', 80, 'Ville trop longue'), texte('telephone', 60, 'Téléphone trop long'),
+    body('email').optional({ nullable: true, checkFalsy: true }).trim().isEmail().withMessage('Email invalide').isLength({ max: 120 }).withMessage('Email trop long'),
+    body('couleur').matches(/^#[0-9a-fA-F]{6}$/).withMessage('Couleur invalide').bail()
+        .custom(couleurLisible).withMessage('Cette couleur est trop claire pour être lue sur papier blanc.'),
+    body('logo').optional({ nullable: true, checkFalsy: true }).isString().withMessage('Logo invalide').bail()
+        .custom((v: string) => { const e = erreurLogo(v); if (e) throw new Error(e); return true; }),
+];
+const idRules = [param('id').isInt({ min: 1 }).withMessage('Identifiant invalide')];
+const lireIdentite = (b: any): IdentiteAgence => ({
+    nom: b.nom, adresse: b.adresse || null, ville: b.ville || null, telephone: b.telephone || null,
+    email: b.email || null, couleur: b.couleur, logo: b.logo || null,
+});
+const envoyerPdf = (res: Response, pdf: Buffer, nom: string) =>
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${nom.replace(/[^\w-]/g, '_')}.pdf"`, 'Cache-Control': 'no-store', 'Access-Control-Expose-Headers': 'Content-Disposition' }).send(pdf);
+const echec = (res: Response, error: any, contexte: string) => {
+    if (error?.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    console.error(contexte, error);
+    return res.status(500).json({ message: 'Erreur serveur' });
+};
+
+// GET /api/quittances/identite - En-tête de l'agence, prérempli avec le compte s'il n'est pas encore réglé
+router.get('/identite', permissions.canWrite('finance'), tenantGuard, async (req: AuthenticatedRequest, res: Response) => {
+    const db = (req as any).dbClient;
+    try {
+        const agenceId = await resolveAgencyUserId(req, db);
+        const identite = await identiteDuCompte(db, agenceId);
+        const u = identite ? null : (await db.query('SELECT nom, telephone, email FROM users WHERE id = $1', [agenceId])).rows[0];
+        res.json({
+            ...(identite ?? { nom: u?.nom || '', adresse: null, ville: null, telephone: u?.telephone || null, email: u?.email || null, couleur: COULEUR_DEFAUT, logo: null }),
+            modifiable: agenceId === Number(req.userId) && !req.user?.isGuest,
+        });
+    } catch (error) { echec(res, error, 'Error reading agency identity:'); }
+});
+
+// PUT /api/quittances/identite - Réservé au compte principal : un collaborateur changerait l'en-tête de toute l'agence
+router.put('/identite', permissions.canWrite('finance'), tenantGuard, validate(identiteRules), async (req: AuthenticatedRequest, res: Response) => {
+    const db = (req as any).dbClient;
+    try {
+        const agenceId = await resolveAgencyUserId(req, db);
+        if (agenceId !== Number(req.userId) || req.user?.isGuest) return res.status(403).json({ message: "Seul le compte principal de l'agence peut modifier la quittance." });
+        await enregistrerIdentite(db, agenceId, lireIdentite(req.body));
+        res.json({ message: 'Quittance enregistrée' });
+    } catch (error) { echec(res, error, 'Error saving agency identity:'); }
+});
+
+// POST /api/quittances/apercu - Exemple avec l'en-tête en cours de saisie, sans rien enregistrer
+router.post('/apercu', permissions.canWrite('finance'), validate(identiteRules), async (req: AuthenticatedRequest, res: Response) => {
+    const aujourdhui = new Date().toISOString().slice(0, 10);
+    const exemple: DocumentLoyer = {
+        ...receiptService.construire({
+            id: 0, montant: 85000, rang: 1, cumul: 85000, type: 'loyer', loyer_du: 80000, charges_mensuelles: 5000, date_paiement: aujourdhui, mode_paiement: 'especes',
+            locataire: 'Nom du locataire', bailleur: 'Nom du propriétaire', lot_type: 'Appartement', ref_lot: 'A2', immeuble: "Nom de l'immeuble",
+        }), numero: 'EXEMPLE',
+    };
+    try { envoyerPdf(res, await receiptService.creerPdf(exemple, lireIdentite(req.body)), 'Exemple_quittance'); }
+    catch (error) { echec(res, error, 'Error previewing receipt:'); }
+});
+
+/**
+ * Propriétaire (parmi ceux du compte) à qui appartient la ligne, ou null. On les essaie un par un dans leur propre
+ * contexte : pour un gestionnaire de plusieurs propriétaires, le cloisonnement de la base cache tout sans lui.
+ */
+async function proprietaireDe(req: AuthenticatedRequest, table: 'payments' | 'manual_quittances'): Promise<number | null> {
+    const db = (req as any).dbClient;
+    for (const ownerId of getValidOwnerIds(req)) {
+        const r = await avecProprietaire(db, ownerId, () => db.query(`SELECT 1 FROM ${table} WHERE id = $1 AND owner_id = $2`, [req.params.id, ownerId])) as { rows: unknown[] };
+        if (r.rows.length) return ownerId;
+    }
+    return null;
+}
+
+const routePdf = (table: 'payments' | 'manual_quittances') => async (req: AuthenticatedRequest, res: Response) => {
+    const db = (req as any).dbClient, id = Number(req.params.id);
+    try {
+        const ownerId = await proprietaireDe(req, table);
+        if (!ownerId) return res.status(404).json({ message: 'Quittance introuvable ou accès refusé' });
+        const agenceId = await resolveAgencyUserId(req, db);
+        const { doc, identite } = await avecProprietaire(db, ownerId, () =>
+            table === 'payments' ? receiptService.duPaiement(db, id, agenceId) : receiptService.deLaSaisie(db, id, ownerId, agenceId));
+        envoyerPdf(res, await receiptService.creerPdf(doc, identite), `${doc.titre.split(' ')[0] === 'Quittance' ? 'Quittance' : 'Recu'}_${doc.numero}`);
+    } catch (error) { echec(res, error, 'Error generating receipt PDF:'); }
+};
+router.get('/paiement/:id/pdf', permissions.canRead('finance'), tenantGuard, validate(idRules), routePdf('payments'));
+router.get('/:id/pdf', permissions.canRead('finance'), tenantGuard, validate(idRules), routePdf('manual_quittances'));
 
 export default router;
