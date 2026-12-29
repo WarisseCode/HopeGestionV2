@@ -284,11 +284,15 @@ export class RentPaymentService {
 
                 console.log(`[RentPaymentService] Payment confirmed for schedule ${transaction.schedule_id}`);
 
+                // Validé avant la quittance : elle est créée sur une autre connexion, qui ne voit pas un paiement
+                // encore en cours d'écriture (elle échouait donc toujours). Le COMMIT final devient sans effet.
+                await client.query('COMMIT');
+
                 // Generate PDF receipt automatically
                 let receiptUrl: string | null = null;
                 if (paymentId) {
                     try {
-                        receiptUrl = await receiptService.generateReceipt(paymentId);
+                        receiptUrl = await receiptService.generateReceipt(paymentId, transaction.owner_id);
                         console.log(`[RentPaymentService] Receipt generated for payment ${paymentId}`);
                     } catch (err) {
                         console.error('[RentPaymentService] Error generating receipt:', err);
@@ -328,7 +332,7 @@ export class RentPaymentService {
 
                         // 2. Email to manager/gestionnaire
                         const managerRes = await client.query(`
-                            SELECT u.email, u.nom, u.prenoms
+                            SELECT u.email, u.nom
                             FROM owner_user ou
                             JOIN users u ON ou.user_id = u.id
                             WHERE ou.owner_id = $1 AND ou.is_active = TRUE
@@ -337,7 +341,7 @@ export class RentPaymentService {
 
                         if (managerRes.rows.length > 0) {
                             const manager = managerRes.rows[0];
-                            const managerName = `${manager.prenoms || ''} ${manager.nom || ''}`.trim();
+                            const managerName = manager.nom || ''; // le compte n'a qu'un champ « nom » (nom complet)
                             emailService.sendPaymentReceivedNotification(
                                 manager.email,
                                 managerName,

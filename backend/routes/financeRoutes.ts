@@ -32,6 +32,7 @@ const paymentCreateRules = [
     body('reference').optional({ nullable: true }).isString().isLength({ max: 255 }).withMessage('Référence trop longue'),
     body('description').optional({ nullable: true }).isString().isLength({ max: 1000 }).withMessage('Description trop longue'),
     body('schedule_id').optional({ nullable: true }).isInt({ min: 1 }).withMessage('schedule_id invalide'),
+    body('periode').optional({ nullable: true, checkFalsy: true }).matches(/^20\d{2}-(0[1-9]|1[0-2])$/).withMessage('Mois concerné invalide'),
 ];
 
 // month/year optionnels (défaut = mois/année courants côté handler).

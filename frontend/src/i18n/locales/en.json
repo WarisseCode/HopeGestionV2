@@ -81,7 +81,10 @@
     "generatingInProgress": "Generating...",
     "confirmGeneration": "Confirm generation",
     "generateModalBody": "This will generate rent schedules for all active leases of {{period}}.",
-    "generateModalNote": "ℹ️ Receipts already existing for this month will not be duplicated."
+    "generateModalNote": "ℹ️ Receipts already existing for this month will not be duplicated.",
+    "periodPaid": "Month paid",
+    "periodPaidHint": "The month shown on the receipt",
+    "paymentSavedNoPdf": "Payment recorded. The document is available in Receipts."
   },
   "properties": {
     "assignShort": "Assign",
@@ -638,7 +641,8 @@
       "profile": "My Profile",
       "preferences": "Preferences",
       "notifications": "Notifications",
-      "security": "Security"
+      "security": "Security",
+      "receipt": "My receipt"
     },
     "personalInfo": "Personal Information",
     "name": "Last name",
@@ -670,7 +674,30 @@
     "pwdMismatch": "Passwords do not match",
     "pwdTooShort": "The new password must be at least 6 characters",
     "pwdChanged": "Password changed successfully",
-    "pwdError": "Error changing password"
+    "pwdError": "Error changing password",
+    "receipt": {
+      "title": "My receipt",
+      "subtitle": "The header printed on your rent receipts.",
+      "loadError": "Your receipt settings could not be loaded. Reload the page.",
+      "readOnly": "Only the agency's main account can change this information.",
+      "name": "Agency or manager name",
+      "address": "Address",
+      "city": "City",
+      "phone": "Phone",
+      "email": "Email",
+      "logo": "Logo",
+      "addLogo": "Add a logo",
+      "changeLogo": "Change logo",
+      "removeLogo": "Remove",
+      "logoHint": "Optional. Without a logo, your agency name is used as the header.",
+      "logoError": "This image could not be read. Try a PNG or JPG file.",
+      "color": "Name colour",
+      "otherColor": "Other colour",
+      "colorHint": "The rest of the document stays black and grey.",
+      "example": "View an example",
+      "save": "Save",
+      "saved": "Receipt settings saved"
+    }
   },
   "messaging": {
     "attachFile": "Attach a file",

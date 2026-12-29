@@ -152,7 +152,7 @@ describe('FinanceService.paySchedule', () => {
 
         // Une seule quittance, pour le paiement qui solde l'échéance.
         expect(receiptService.generateReceipt).toHaveBeenCalledTimes(1);
-        expect(receiptService.generateReceipt).toHaveBeenCalledWith(db.payments[1].id);
+        expect(receiptService.generateReceipt).toHaveBeenCalledWith(db.payments[1].id, expect.anything());
         expect(solde.receiptUrl).toBe('/uploads/receipts/q.pdf');
 
         // Troisième tentative : déjà soldée.

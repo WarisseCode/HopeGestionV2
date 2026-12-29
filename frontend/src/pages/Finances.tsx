@@ -39,7 +39,7 @@ import FinanceLoans from './finance/FinanceLoans';
 import FinanceTax from './finance/FinanceTax';
 import FinanceOnlinePayments from './finance/FinanceOnlinePayments';
 import FinanceChart from '../components/finance/FinanceChart';
-import { generateQuittancePDF } from '../utils/pdfGenerator';
+import { quittanceApi } from '../api/quittanceApi';
 
 const Finances: React.FC = () => {
   const { user } = useUser();
@@ -78,7 +78,9 @@ const Finances: React.FC = () => {
     type: 'loyer',
     montant: 0,
     modePaiement: 'especes',
-    reference: ''
+    reference: '',
+    // Mois payé : on encaisse souvent en janvier le loyer de décembre.
+    periode: new Date().toISOString().slice(0, 7)
   });
   // Bail du locataire choisi : sert à pré-remplir le montant (loyer ou charges, BUG-017).
   const [selectedLease, setSelectedLease] = useState<any | null>(null);
@@ -192,35 +194,25 @@ const Finances: React.FC = () => {
               return;
           }
 
-          await financeApi.createPayment({
+          const paiement = await financeApi.createPayment({
               lease_id: leaseId,
               amount: paiementForm.montant,
               type: paiementForm.type,
               payment_method: paiementForm.modePaiement,
               payment_date: paiementForm.date || new Date().toISOString(),
-              reference: paiementForm.reference
+              reference: paiementForm.reference,
+              periode: paiementForm.periode || undefined
           });
 
-          // Génération automatique de la quittance PDF
           const loc = locataires.find(l => l.id.toString() === paiementForm.locataireId);
-          const locataireName = `${loc?.prenoms || ''} ${loc?.nom || ''}`.trim() || 'Locataire';
-          const leaseRef = activeLease?.reference_bail || activeLease?.ref_bail || `BAIL-${leaseId}`;
-          const dateObj = new Date(paiementForm.date || new Date());
-          const periode = dateObj.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-          const annee = dateObj.getFullYear();
-          const mois = String(dateObj.getMonth() + 1).padStart(2, '0');
-
-          await generateQuittancePDF({
-              id: `PAY-${Date.now()}`,
-              numero: `QUI-${annee}-${mois}-${loc?.id || '000'}`,
-              locataire: locataireName,
-              bien: leaseRef,
-              periode,
-              montant: paiementForm.montant,
-              datePaiement: paiementForm.date || new Date().toISOString()
-          }, 'download');
-
-          toast.success(t('finance.paymentSavedReceipt', { name: locataireName }));
+          const locataireName = `${loc?.prenoms || ''} ${loc?.nom || ''}`.trim() || t('finance.tenant');
+          // Le paiement est déjà enregistré : un échec du PDF ne doit pas faire croire l'inverse.
+          try {
+              await quittanceApi.pdfPaiement(paiement.id, 'download');
+              toast.success(t('finance.paymentSavedReceipt', { name: locataireName }));
+          } catch {
+              toast.success(t('finance.paymentSavedNoPdf'));
+          }
           setShowForm(false);
           fetchData();
           setChartKey(k => k + 1);
@@ -315,7 +307,7 @@ const Finances: React.FC = () => {
                  <Button
                     variant="primary"
                     className="rounded-full px-6 shadow-lg"
-                    onClick={() => setShowForm(true)}
+                    onClick={() => { setActiveTab('paiements'); setShowForm(true); }}
                  >
                     <Plus size={18} className="mr-2" /> {t('finance.collectRent')}
                  </Button>
@@ -525,6 +517,8 @@ const Finances: React.FC = () => {
                                     ]}
                                 />
                             </div>
+                            <Input label={t('finance.periodPaid')} type="month" value={paiementForm.periode}
+                                onChange={(e) => setPaiementForm({...paiementForm, periode: e.target.value})} helperText={t('finance.periodPaidHint')} />
                             <div className="flex justify-end gap-2 pt-4">
                                 <Button variant="primary" onClick={handlePaymentSubmit}>{t('finance.validatePayment')}</Button>
                             </div>

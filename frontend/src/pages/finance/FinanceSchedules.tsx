@@ -4,6 +4,7 @@ import { financeApi } from '../../api/financeApi';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import Modal from '../../components/ui/Modal';
+import { quittanceApi } from '../../api/quittanceApi';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -23,6 +24,7 @@ interface Schedule {
     charges_mensuelles: string;
     lot_reference: string | null;
     quittance_url: string | null;
+    dernier_paiement_id: number | null;
     online_payment_status: string | null;
     online_paid_at: string | null;
 }
@@ -306,12 +308,13 @@ const FinanceSchedules: React.FC<FinanceSchedulesProps> = ({ month, year }) => {
                                                 <span className="bg-green-100 text-green-700 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2">
                                                     <CheckCircle size={16} /> Payé
                                                 </span>
-                                                {schedule.quittance_url && (
+                                                {schedule.dernier_paiement_id && (
                                                     <Button
                                                         variant="ghost"
                                                         className="rounded-xl px-3 shadow-sm bg-base-300 hover:bg-base-300 text-base-content/80 border-none h-10 w-10 p-0 flex items-center justify-center"
                                                         title="Télécharger la quittance"
-                                                        onClick={() => window.open(`${import.meta.env.VITE_API_URL}${schedule.quittance_url}`, '_blank')}
+                                                        // Document recréé à la demande : les fichiers déjà enregistrés portent l'ancienne présentation.
+                                                        onClick={() => quittanceApi.pdfPaiement(schedule.dernier_paiement_id!, 'preview').catch(e => toast.error(e.message))}
                                                     >
                                                         <FileText size={16} />
                                                     </Button>

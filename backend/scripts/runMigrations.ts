@@ -1918,6 +1918,28 @@ const MIGRATIONS: Migration[] = [
             ALTER TABLE expense_categories ADD COLUMN IF NOT EXISTS masquee BOOLEAN NOT NULL DEFAULT FALSE;
             UPDATE expense_categories SET masquee = TRUE WHERE name = 'Assurance PNO';
         `
+    },
+    {
+        name: '081_quittance_personnalisee',
+        // Identité imprimée sur les quittances, par compte principal d'agence. Logo en base (PNG réduit, 1 Mo au plus) :
+        // il est relu à chaque quittance et ne doit pas dépendre d'un fichier ou d'un lien.
+        // payments.periode : mois payé, distinct de la date du paiement. loyer_du : loyer au moment du paiement,
+        // pour qu'une hausse ultérieure ne transforme pas une ancienne quittance en acompte. NULL = ancien paiement.
+        sql: `
+            CREATE TABLE IF NOT EXISTS identites_agence (
+                agency_user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                nom VARCHAR(120) NOT NULL,
+                adresse VARCHAR(200),
+                ville VARCHAR(80),
+                telephone VARCHAR(60),
+                email VARCHAR(120),
+                couleur CHAR(7) NOT NULL,
+                logo TEXT,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            ALTER TABLE payments ADD COLUMN IF NOT EXISTS periode DATE;
+            ALTER TABLE payments ADD COLUMN IF NOT EXISTS loyer_du NUMERIC(15, 2);
+        `
     }
 ];
 
