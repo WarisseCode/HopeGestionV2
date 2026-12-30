@@ -49,6 +49,7 @@
     "collectRent": "Collect Rent",
     "kpiRevenue": "Income (Month)",
     "kpiExpenses": "Expenses (Month)",
+    "kpiLoansPart": "including loans: {{montant}}",
     "kpiNet": "Net Treasury",
     "kpiPending": "Pending Rent",
     "tabSchedules": "📅 Schedules",

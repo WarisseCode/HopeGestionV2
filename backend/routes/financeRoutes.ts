@@ -97,7 +97,7 @@ router.get('/stats', permissions.canRead('finance'), tenantGuard, async (req: Au
     const effectiveOwnerIds = getEffectiveOwnerIds(req);
     try {
         if (effectiveOwnerIds.length === 0) {
-            return res.json({ encashed_month: 0, expenses_month: 0, net_balance: 0, pending_total: 0 });
+            return res.json({ encashed_month: 0, expenses_month: 0, loans_month: 0, net_balance: 0, pending_total: 0 });
         }
         const targetMonth = req.query.month ? parseInt(req.query.month as string) : new Date().getMonth() + 1;
         const targetYear  = req.query.year  ? parseInt(req.query.year  as string) : new Date().getFullYear();

@@ -25,11 +25,9 @@ interface MonthlyDataPoint {
     net: number;
 }
 
-const formatXOF = (value: number) => {
-    if (value >= 1000000) return `${(value / 1000000).toFixed(1)}M`;
-    if (value >= 1000) return `${(value / 1000).toFixed(0)}k`;
-    return value.toString();
-};
+// Graduations courtes, négatifs compris : en entier, un montant en millions était coupé sur la gauche
+const axeCourt = (v: number) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(Math.abs(v) >= 1e6 ? v / 1e6 : v / 1e3)
+    + (v === 0 ? '' : Math.abs(v) >= 1e6 ? ' M' : ' k');
 
 const CustomTooltip = ({ active, payload, label }: any) => {
     if (!active || !payload) return null;
@@ -113,7 +111,7 @@ const FinanceChart: React.FC = () => {
                             tickLine={false}
                         />
                         <YAxis 
-                            tickFormatter={formatXOF}
+                            tickFormatter={axeCourt}
                             tick={{ fontSize: 12, fill: '#9ca3af' }}
                             axisLine={false}
                             tickLine={false}

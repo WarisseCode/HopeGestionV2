@@ -49,6 +49,7 @@
     "collectRent": "Encaisser Loyer",
     "kpiRevenue": "Revenus (Mois)",
     "kpiExpenses": "Dépenses (Mois)",
+    "kpiLoansPart": "dont prêts : {{montant}}",
     "kpiNet": "Trésorerie Nette",
     "kpiPending": "Loyer en Attente",
     "tabSchedules": "📅 Échéances",

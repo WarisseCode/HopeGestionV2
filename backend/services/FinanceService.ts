@@ -211,7 +211,7 @@ export class FinanceService {
     // ── Statistiques ──────────────────────────────────────────────────────────
 
     static async getStats(dbClient: PoolClient, effectiveOwnerIds: number[], month: number, year: number) {
-        const [encashedRes, expensesRes, pendingRes] = await Promise.all([
+        const [encashedRes, expensesRes, pendingRes, pretsRes] = await Promise.all([
             dbClient.query(`
                 SELECT SUM(montant) as total FROM payments
                 WHERE owner_id = ANY($1::int[])
@@ -229,13 +229,23 @@ export class FinanceService {
                 WHERE l.owner_id = ANY($1::int[]) AND ps.status IN ('pending', 'partial', 'overdue')
                 AND EXTRACT(MONTH FROM ps.due_date) = $2 AND EXTRACT(YEAR FROM ps.due_date) = $3
             `, [effectiveOwnerIds, month, year]),
+            dbClient.query(`
+                SELECT SUM(lp.amount_total) as total
+                FROM loan_payments lp JOIN loans lo ON lo.id = lp.loan_id
+                WHERE lo.owner_id = ANY($1::int[]) AND lp.status = 'paid'
+                AND EXTRACT(MONTH FROM lp.payment_date) = $2 AND EXTRACT(YEAR FROM lp.payment_date) = $3
+            `, [effectiveOwnerIds, month, year]),
         ]);
 
         const income   = parseFloat(encashedRes.rows[0].total || '0');
-        const expenses = parseFloat(expensesRes.rows[0].total || '0');
+        // Remboursements compris (capital et intérêts) : c'est de l'argent sorti. Le site, le mobile et
+        // l'assistant gardent ainsi solde = encaissé - dépenses. Le rapport fiscal a son propre calcul.
+        const prets    = parseFloat(pretsRes.rows[0].total || '0');
+        const expenses = parseFloat(expensesRes.rows[0].total || '0') + prets;
         return {
             encashed_month: income,
             expenses_month: expenses,
+            loans_month:    prets,
             net_balance:    income - expenses,
             pending_total:  parseFloat(pendingRes.rows[0].total || '0'),
         };
@@ -253,12 +263,16 @@ export class FinanceService {
                 GROUP BY year, month ORDER BY year, month
             `, [effectiveOwnerIds, months]),
             dbClient.query(`
-                SELECT EXTRACT(MONTH FROM date_expense)::int as month,
-                       EXTRACT(YEAR FROM date_expense)::int as year,
-                       SUM(amount) as total
-                FROM expenses
-                WHERE owner_id = ANY($1::int[])
-                AND date_expense >= (CURRENT_DATE - INTERVAL '1 month' * $2)
+                SELECT EXTRACT(MONTH FROM jour)::int as month,
+                       EXTRACT(YEAR FROM jour)::int as year,
+                       SUM(montant) as total
+                FROM (
+                    SELECT date_expense AS jour, amount AS montant FROM expenses WHERE owner_id = ANY($1::int[])
+                    UNION ALL
+                    SELECT lp.payment_date, lp.amount_total FROM loan_payments lp JOIN loans lo ON lo.id = lp.loan_id
+                     WHERE lo.owner_id = ANY($1::int[]) AND lp.status = 'paid'
+                ) sorties
+                WHERE jour >= (CURRENT_DATE - INTERVAL '1 month' * $2)
                 GROUP BY year, month ORDER BY year, month
             `, [effectiveOwnerIds, months]),
         ]);

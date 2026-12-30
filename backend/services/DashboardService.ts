@@ -317,11 +317,16 @@ export class DashboardService {
                 ORDER BY 1
             `, p),
             dbClient.query(`
-                SELECT date_trunc('${bucket}', date_expense) AS bucket,
-                       COALESCE(SUM(amount), 0) AS total
-                FROM expenses
-                WHERE date_expense >= CURRENT_DATE - INTERVAL '${interval}'
-                AND ${ownerFilter}
+                SELECT date_trunc('${bucket}', jour) AS bucket,
+                       COALESCE(SUM(montant), 0) AS total
+                FROM (
+                    SELECT date_expense AS jour, amount AS montant FROM expenses WHERE ${ownerFilter}
+                    UNION ALL
+                    -- Remboursements de prêts payés : même règle que la page Transactions
+                    SELECT lp.payment_date, lp.amount_total FROM loan_payments lp JOIN loans ON loans.id = lp.loan_id
+                     WHERE lp.status = 'paid' AND ${ownerFilter}
+                ) sorties
+                WHERE jour >= CURRENT_DATE - INTERVAL '${interval}'
                 GROUP BY 1
                 ORDER BY 1
             `, p),

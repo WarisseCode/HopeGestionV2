@@ -1,5 +1,5 @@
 // frontend/src/pages/Finances.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import { 
   Wallet,
   Plus,
@@ -57,7 +57,7 @@ const Finances: React.FC = () => {
   });
 
   const [paiements, setPaiements] = useState<Payment[]>([]);
-  const [stats, setStats] = useState({ 
+  const [stats, setStats] = useState<{ encashed_month: number; expenses_month: number; loans_month?: number; net_balance: number; pending_total: number }>({ 
       encashed_month: 0, 
       expenses_month: 0, 
       net_balance: 0, 
@@ -120,17 +120,17 @@ const Finances: React.FC = () => {
   };
 
   // Reload stats when period changes
-  useEffect(() => {
-    const reloadStats = async () => {
-      try {
-        const pStats = await financeApi.getStats(selectedMonth, selectedYear);
-        setStats(pStats);
-      } catch (error) {
-        console.error('Erreur stats:', error);
-      }
-    };
-    reloadStats();
+  const reloadStats = useCallback(async () => {
+    try {
+      const pStats = await financeApi.getStats(selectedMonth, selectedYear);
+      setStats(pStats);
+    } catch (error) {
+      console.error('Erreur stats:', error);
+    }
   }, [selectedMonth, selectedYear]);
+  useEffect(() => { reloadStats(); }, [reloadStats]);
+  // Dépense ou prêt modifié dans un onglet : totaux et graphique suivent, sans recharger la page
+  const totauxModifies = () => { reloadStats(); setChartKey(k => k + 1); };
 
   const handlePrevMonth = () => {
     if (selectedMonth === 1) {
@@ -351,6 +351,7 @@ const Finances: React.FC = () => {
             icon={TrendingDown}
             label={t('finance.kpiExpenses')}
             value={formatCurrency(stats.expenses_month)}
+            detail={stats.loans_month ? t('finance.kpiLoansPart', { montant: formatCurrency(stats.loans_month) }) : undefined}
             color="orange"
         />
         <KPICard
@@ -557,8 +558,8 @@ const Finances: React.FC = () => {
 
             {activeTab === 'echeances' && <FinanceSchedules key={schedulesKey} month={selectedMonth} year={selectedYear} />}
             {activeTab === 'en_ligne' && <FinanceOnlinePayments month={selectedMonth} year={selectedYear} />}
-            {activeTab === 'depenses' && <FinanceExpenses />}
-            {activeTab === 'prets' && <FinanceLoans />}
+            {activeTab === 'depenses' && <FinanceExpenses onChange={totauxModifies} />}
+            {activeTab === 'prets' && <FinanceLoans onChange={totauxModifies} />}
             {activeTab === 'fiscalite' && <FinanceTax />}
         </motion.div>
       </AnimatePresence>
