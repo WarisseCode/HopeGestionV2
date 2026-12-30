@@ -6,6 +6,7 @@ import { aAfficher, bauxDuCompteSql, echeances, pourChaqueBailleur } from './Rap
 import { PoolClient } from 'pg';
 import { cache, TTL } from '../utils/cache';
 import { bailEnVigueur, loyersDuMoisSql } from '../utils/loyersDuMois';
+import { lotLouable } from '../utils/lotsLouables';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -108,9 +109,9 @@ export class DashboardService {
         const { filter: ownerFilter, leaseFilter, params } = buildOwnerFilter(validOwnerIds, isAdmin);
 
         const [buildingsRes, lotsRes, occupiedRes, revenusRes, impayesRes, tenantsRes] = await Promise.all([
-            dbClient.query(`SELECT COUNT(*) FROM buildings WHERE ${ownerFilter}`, params),
-            dbClient.query(`SELECT COUNT(*) FROM lots WHERE ${ownerFilter}`, params),
-            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'occupe' AND ${ownerFilter}`, params),
+            dbClient.query(`SELECT COUNT(*) FROM buildings WHERE deleted_at IS NULL AND ${ownerFilter}`, params),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE ${lotLouable()} AND ${ownerFilter}`, params),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'occupe' AND ${lotLouable()} AND ${ownerFilter}`, params),
             dbClient.query(`
                 SELECT COALESCE(SUM(montant), 0) as total FROM payments
                 WHERE ${ownerFilter}
@@ -140,9 +141,9 @@ export class DashboardService {
         if (cached) return cached;
 
         const [buildingsRes, lotsRes, occupiedRes, revenusRes, impayesRes] = await Promise.all([
-            dbClient.query('SELECT COUNT(*) FROM buildings WHERE owner_id = $1', [ownerId]),
-            dbClient.query('SELECT COUNT(*) FROM lots WHERE owner_id = $1', [ownerId]),
-            dbClient.query("SELECT COUNT(*) FROM lots WHERE owner_id = $1 AND statut = 'occupe'", [ownerId]),
+            dbClient.query('SELECT COUNT(*) FROM buildings WHERE deleted_at IS NULL AND owner_id = $1', [ownerId]),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE ${lotLouable()} AND owner_id = $1`, [ownerId]),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE ${lotLouable()} AND owner_id = $1 AND statut = 'occupe'`, [ownerId]),
             dbClient.query(`
                 SELECT COALESCE(SUM(montant), 0) as total FROM payments
                 WHERE owner_id = $1
@@ -211,13 +212,13 @@ export class DashboardService {
             buildingsRes, lotsRes, occupiedRes, freeRes, reservedRes,
             encaissesRes, loyersRes, contratsRes, plaintesRes,
         ] = await Promise.all([
-            dbClient.query(`SELECT COUNT(*) FROM buildings WHERE ${wO}`, p),
+            dbClient.query(`SELECT COUNT(*) FROM buildings WHERE deleted_at IS NULL AND ${wO}`, p),
             // Un lot vendu n'est plus un bien locatif à gérer : exclu du dénominateur du
             // taux d'occupation (décision produit) — travaux/réservé restent comptés ici.
-            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut != 'vendu' AND ${wO}`, p),
-            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'occupe' AND ${wO}`, p),
-            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'disponible' AND ${wO}`, p),
-            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'reserve' AND ${wO}`, p),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE ${lotLouable()} AND ${wO}`, p),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'occupe' AND ${lotLouable()} AND ${wO}`, p),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'disponible' AND ${lotLouable()} AND ${wO}`, p),
+            dbClient.query(`SELECT COUNT(*) FROM lots WHERE statut = 'reserve' AND ${lotLouable()} AND ${wO}`, p),
             dbClient.query(`
                 SELECT COALESCE(SUM(montant), 0) as total FROM payments
                 WHERE LOWER(type) = 'loyer' AND ${wO}
@@ -462,8 +463,8 @@ export class DashboardService {
                    COUNT(l.id) as total_units,
                    SUM(CASE WHEN l.statut = 'occupe' THEN 1 ELSE 0 END) as occupied_units,
                    (NULLIF(b.photos, '[]')::jsonb->0) as main_photo
-            FROM buildings b LEFT JOIN lots l ON b.id = l.building_id
-            WHERE ${whereClause}
+            FROM buildings b LEFT JOIN lots l ON b.id = l.building_id AND ${lotLouable('l')}
+            WHERE b.deleted_at IS NULL AND ${whereClause}
             GROUP BY b.id
             ${having}
             ORDER BY ${orderBy}

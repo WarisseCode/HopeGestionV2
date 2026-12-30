@@ -3,15 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   FileText, 
   Download, 
-  Calendar, 
-  TrendingUp,
   BarChart3,
-  PieChart,
-  Filter,
-  Eye,
-  Sliders,
-  Printer,
-  Building,
   Loader2
 } from 'lucide-react';
 import Button from '../components/ui/Button';
@@ -25,17 +17,14 @@ import {
   CartesianGrid, 
   Tooltip, 
   ResponsiveContainer,
-  BarChart,
-  Bar,
-  PieChart as RechartsPieChart,
-  Pie,
-  Cell,
   Legend
 } from 'recharts';
 import { getBuildingStats, exportExcel, getChartData } from '../api/reportApi';
 import type { BuildingStats } from '../api/reportApi';
 import { getImmeubles } from '../api/bienApi';
 import type { Immeuble } from '../api/bienApi';
+import OccupationParc from '../components/rapports/OccupationParc';
+import { axeCourt } from '../utils/axeCourt';
 import toast from 'react-hot-toast';
 
 const Rapports: React.FC = () => {
@@ -43,7 +32,9 @@ const Rapports: React.FC = () => {
   const [immeubles, setImmeubles] = useState<Immeuble[]>([]);
   const [selectedBuildingId, setSelectedBuildingId] = useState<number | 'all'>('all');
   const [stats, setStats] = useState<BuildingStats | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [statsError, setStatsError] = useState(false);
+  const [essai, setEssai] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [chartData, setChartData] = useState<{ name: string; revenus: number; depenses: number }[]>([]);
   const [chartPeriod, setChartPeriod] = useState('6m');
@@ -69,13 +60,18 @@ const Rapports: React.FC = () => {
     }
   };
 
+  // Chiffres réels, pour un immeuble comme pour tout le parc. Une réponse arrivée après un
+  // changement d'immeuble est ignorée, sinon elle s'afficherait sous le mauvais nom.
   useEffect(() => {
-    if (selectedBuildingId !== 'all') {
-      loadBuildingStats(selectedBuildingId as number);
-    } else {
-        setStats(null);
-    }
-  }, [selectedBuildingId]);
+    let actuel = true;
+    setLoading(true);
+    setStatsError(false);
+    getBuildingStats(selectedBuildingId)
+      .then(data => { if (actuel) setStats(data); })
+      .catch(() => { if (actuel) { setStats(null); setStatsError(true); } })
+      .finally(() => { if (actuel) setLoading(false); });
+    return () => { actuel = false; };
+  }, [selectedBuildingId, essai]);
 
   const loadImmeubles = async () => {
     try {
@@ -83,18 +79,6 @@ const Rapports: React.FC = () => {
       setImmeubles(data);
     } catch (error) {
       console.error(error);
-    }
-  };
-
-  const loadBuildingStats = async (id: number) => {
-    setLoading(true);
-    try {
-      const data = await getBuildingStats(id);
-      setStats(data);
-    } catch (error) {
-      toast.error('Erreur lors du chargement des statistiques');
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -110,12 +94,14 @@ const Rapports: React.FC = () => {
     }
   };
 
-  const occupationData = stats ? [
-    { name: 'Occupé', value: stats.stats.occupied_lots, color: '#16a34a' },
-    { name: 'Vacant', value: stats.stats.total_lots - stats.stats.occupied_lots, color: '#dc2626' },
-  ] : [
-    { name: 'Occupé', value: 85, color: '#16a34a' },
-    { name: 'Vacant', value: 15, color: '#dc2626' },
+  const nomImmeuble = selectedBuildingId === 'all' ? 'Tous les immeubles' : immeubles.find(i => i.id === selectedBuildingId)?.nom;
+  const finance = stats?.stats.financial_performance;
+  const francs = (v?: number) => v === undefined ? '…' : `${Math.round(v).toLocaleString('fr-FR')} F`;
+  const cartes = [
+    { label: 'Recouvrement', value: !finance ? '…' : finance.total_due > 0 ? `${finance.collection_efficiency} %` : 'Aucun loyer', sub: 'Part des loyers du mois déjà réglée' },
+    { label: 'Loyers attendus', value: francs(finance?.total_due), sub: 'Ce mois-ci' },
+    { label: 'Loyers réglés', value: francs(finance?.total_paid), sub: 'Ce mois-ci, avances comprises' },
+    { label: 'Reste à encaisser', value: francs(finance?.total_remaining), sub: 'Ce mois-ci' },
   ];
 
   const containerVariants = {
@@ -143,10 +129,10 @@ const Rapports: React.FC = () => {
           </h1>
           <p className="text-base-content/60 font-medium mt-1">Analysez la performance de votre parc immobilier.</p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap md:flex-nowrap items-center gap-3 w-full md:w-auto md:shrink-0">
             <select
                 aria-label="Filtrer par immeuble"
-                className="select select-bordered bg-base-100 shadow-sm rounded-full h-10 min-h-0"
+                className="select select-bordered bg-base-100 shadow-sm rounded-full h-11 min-h-0 flex-1 md:flex-none min-w-44 md:w-56"
                 value={selectedBuildingId}
                 onChange={(e) => setSelectedBuildingId(e.target.value === 'all' ? 'all' : parseInt(e.target.value))}
             >
@@ -199,13 +185,14 @@ const Rapports: React.FC = () => {
              initial={{ opacity: 0 }}
              animate={{ opacity: 1 }}
              exit={{ opacity: 0 }}
-             className="grid grid-cols-1 lg:grid-cols-3 gap-8"
+             className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8 items-start"
           >
              {/* Chart 1: Revenue vs Expenses */}
              <div className="lg:col-span-2">
                  <Card
                    title="Performance Financière"
-                   className="h-96 border-none shadow-xl bg-base-100"
+                   subtitle="Tous les immeubles"
+                   className="border-none shadow-xl bg-base-100"
                    headerActions={
                      <select
                        aria-label="Période du graphique"
@@ -219,6 +206,7 @@ const Rapports: React.FC = () => {
                      </select>
                    }
                  >
+                    <div className="h-72 sm:h-80 lg:h-96">
                     {chartLoading ? (
                       <div className="h-full flex items-center justify-center">
                         <Loader2 className="animate-spin text-primary" size={40} />
@@ -237,8 +225,8 @@ const Rapports: React.FC = () => {
                                 </linearGradient>
                             </defs>
                             <XAxis dataKey="name" axisLine={false} tickLine={false} />
-                            <YAxis axisLine={false} tickLine={false} />
-                            <Tooltip contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
+                            <YAxis axisLine={false} tickLine={false} tickFormatter={axeCourt} />
+                            <Tooltip formatter={(v) => `${Number(v).toLocaleString('fr-FR')} F`} contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
                             <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
                             <Area type="monotone" dataKey="revenus" stroke="#16a34a" strokeWidth={3} fillOpacity={1} fill="url(#colorRevenus)" name="Revenus" />
                             <Area type="monotone" dataKey="depenses" stroke="#dc2626" strokeWidth={3} fillOpacity={1} fill="url(#colorDepenses)" name="Dépenses" />
@@ -246,85 +234,27 @@ const Rapports: React.FC = () => {
                         </AreaChart>
                     </ResponsiveContainer>
                     )}
+                    </div>
                  </Card>
              </div>
 
-             {/* Chart 2: Occupation */}
-             <Card title="Taux d'Occupation" className="h-96 border-none shadow-xl bg-base-100">
-                <div className="h-full flex flex-col items-center justify-center">
-                    {loading ? (
-                        <Loader2 className="animate-spin text-primary" size={40} />
-                    ) : (
-                        <>
-                            <ResponsiveContainer width="100%" height={250}>
-                                <RechartsPieChart>
-                                    <Pie
-                                        data={occupationData}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={60}
-                                        outerRadius={80}
-                                        paddingAngle={5}
-                                        dataKey="value"
-                                    >
-                                        {occupationData.map((entry: any, index: number) => (
-                                            <Cell key={`cell-${index}`} fill={entry.color} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip />
-                                    <Legend />
-                                </RechartsPieChart>
-                            </ResponsiveContainer>
-                            <div className="text-center mt-4">
-                                <p className="text-3xl font-extrabold text-base-content">
-                                    {stats ? `${stats.stats.occupancy_rate}%` : '85%'}
-                                </p>
-                                <p className="text-base-content/60 font-medium">Occupation actuelle</p>
-                            </div>
-                        </>
-                    )}
-                </div>
+             <Card title="Taux d'occupation" subtitle={nomImmeuble} className="border-none shadow-xl bg-base-100">
+                <OccupationParc
+                    stats={stats?.stats ?? null}
+                    loading={loading}
+                    erreur={statsError}
+                    onReessayer={() => setEssai(n => n + 1)}
+                    onChoisir={selectedBuildingId === 'all' ? setSelectedBuildingId : undefined}
+                />
              </Card>
 
-              {/* Stats Grid */}
-             <div className="lg:col-span-3 grid grid-cols-1 md:grid-cols-4 gap-6">
-                {[
-                    { 
-                        label: "Recouvrement", 
-                        value: stats ? `${stats.stats.financial_performance.collection_efficiency}%` : "---", 
-                        sub: "Efficacité mensuelle",
-                        color: "bg-green-100 dark:bg-green-900/30" 
-                    },
-                    { 
-                        label: "Total Dû", 
-                        value: stats ? `${stats.stats.financial_performance.total_due.toLocaleString()} F` : "---", 
-                        sub: "Ce mois-ci",
-                        color: "bg-teal-100 dark:bg-teal-900/30" 
-                    },
-                    { 
-                        label: "Total Encaissé", 
-                        value: stats ? `${stats.stats.financial_performance.total_paid.toLocaleString()} F` : "---", 
-                        sub: "Ce mois-ci",
-                        color: "bg-teal-100 dark:bg-teal-900/30"
-                    },
-                    { 
-                        label: "Lots Occupés", 
-                        value: stats ? `${stats.stats.occupied_lots} / ${stats.stats.total_lots}` : "---", 
-                        sub: "Sur l'immeuble",
-                        color: "bg-orange-100 dark:bg-orange-900/30" 
-                    }
-                ].map((stat, i) => (
-                    <Card key={i} className="border-none shadow-lg bg-base-100 hover:scale-[1.02] transition-transform">
-                         <div className="flex items-center gap-4">
-                             <div className={`p-4 rounded-full ${stat.color} flex items-center justify-center`}>
-                                 <TrendingUp className="text-base-content/50" size={24} />
-                             </div>
-                             <div>
-                                 <p className="text-base-content/60 text-sm font-medium">{stat.label}</p>
-                                 <p className="text-2xl font-bold text-base-content">{stat.value}</p>
-                                 <p className="text-xs text-base-content/60 mt-1">{stat.sub}</p>
-                             </div>
-                         </div>
+              {/* Loyers du mois */}
+             <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 lg:gap-6">
+                {cartes.map(c => (
+                    <Card key={c.label} className="border-none shadow-lg bg-base-100">
+                         <p className="text-base-content/70 text-sm font-medium">{c.label}</p>
+                         <p className="text-2xl font-bold text-base-content tabular-nums">{statsError ? 'Indisponible' : c.value}</p>
+                         <p className="text-xs text-base-content/70 mt-1">{c.sub}</p>
                     </Card>
                 ))}
              </div>

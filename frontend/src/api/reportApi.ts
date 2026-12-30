@@ -5,22 +5,29 @@ import { API_URL } from '../config';
 import { saveBlob } from '../utils/saveBlob';
 
 export interface BuildingStats {
-    building_id: string;
+    building_id: string | null;
     stats: {
         total_lots: number;
         occupied_lots: number;
+        reserved_lots: number;
+        vacant_lots: number;
+        /** Loyers mensuels des lots vacants, en FCFA. */
+        vacant_rent: number;
         occupancy_rate: number;
+        /** Les moins remplis d'abord. */
+        buildings: { id: number; nom: string; total: number; occupes: number; taux: number }[];
         financial_performance: {
             month: number;
             year: number;
             total_due: number;
             total_paid: number;
+            total_remaining: number;
             collection_efficiency: number;
         }
     }
 }
 
-export async function getBuildingStats(id: number): Promise<BuildingStats> {
+export async function getBuildingStats(id: number | 'all'): Promise<BuildingStats> {
     const token = getToken();
     if (!token) throw new Error('Non authentifié');
 
