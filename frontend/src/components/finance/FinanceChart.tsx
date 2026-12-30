@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { financeApi } from '../../api/financeApi';
 import Card from '../ui/Card';
+import { axeCourt } from '../../utils/axeCourt';
 
 interface MonthlyDataPoint {
     label: string;
@@ -24,10 +25,6 @@ interface MonthlyDataPoint {
     expenses: number;
     net: number;
 }
-
-// Graduations courtes, négatifs compris : en entier, un montant en millions était coupé sur la gauche
-const axeCourt = (v: number) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(Math.abs(v) >= 1e6 ? v / 1e6 : v / 1e3)
-    + (v === 0 ? '' : Math.abs(v) >= 1e6 ? ' M' : ' k');
 
 const CustomTooltip = ({ active, payload, label }: any) => {
     if (!active || !payload) return null;

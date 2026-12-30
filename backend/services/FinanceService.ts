@@ -3,7 +3,9 @@
 // PAS de nouvelle connexion pool. generateMonthlySchedules est l'exception car il s'exécute
 // hors tenantGuard (pas de dbClient disponible dans la route).
 
-import { bailAvecLoyer } from '../utils/loyersDuMois';
+import { bailAvecLoyer, loyersDuMoisSql } from '../utils/loyersDuMois';
+import { avecProprietaire } from './RappelsLoyerService';
+import { lotLouable } from '../utils/lotsLouables';
 import pool from '../db/database';
 import { PoolClient } from 'pg';
 import { receiptService } from './ReceiptService';
@@ -292,49 +294,74 @@ export class FinanceService {
         });
     }
 
-    /** Statistiques d'occupation et de recouvrement pour un immeuble donné. */
-    static async getBuildingStats(dbClient: PoolClient, effectiveOwnerIds: number[], buildingId: string) {
-        // [SÉCURITÉ] Vérifie que l'immeuble appartient à l'un des owners autorisés — anti-IDOR cross-tenant
-        const buildingCheck = await dbClient.query(
-            'SELECT id FROM buildings WHERE id = $1 AND owner_id = ANY($2::int[])',
-            [buildingId, effectiveOwnerIds]
-        );
-        if (buildingCheck.rows.length === 0) {
-            throw Object.assign(new Error('Immeuble introuvable'), { statusCode: 404 });
+    /**
+     * Occupation et recouvrement du mois, pour un immeuble ou pour tout le parc (`buildingId` null).
+     * Mêmes règles que le tableau de bord : `lotLouable` pour les lots, `loyersDuMoisSql` pour les loyers.
+     * Un propriétaire à la fois : les règles de cloisonnement de la base n'en montrent qu'un, et un compte
+     * qui en gère plusieurs ne verrait sinon que les lots disponibles (taux toujours à 0 %).
+     */
+    static async getOccupationStats(dbClient: PoolClient, effectiveOwnerIds: number[], buildingId: string | null) {
+        const lots: any[] = [];
+        let attendu = 0, reste = 0, trouve = buildingId === null;
+        for (const ownerId of effectiveOwnerIds) {
+            await avecProprietaire(dbClient, ownerId, async () => {
+                // [SÉCURITÉ] L'immeuble doit appartenir à un propriétaire du compte — anti-IDOR cross-tenant
+                if (buildingId !== null) {
+                    const b = await dbClient.query('SELECT id FROM buildings WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL', [buildingId, ownerId]);
+                    if (b.rows.length === 0) return;
+                    trouve = true;
+                }
+                const params = [ownerId, buildingId];
+                lots.push(...(await dbClient.query(`
+                    SELECT b.id, b.nom, COUNT(*) AS total,
+                           COUNT(*) FILTER (WHERE l.statut = 'occupe') AS occupes,
+                           COUNT(*) FILTER (WHERE l.statut = 'reserve') AS reserves,
+                           COUNT(*) FILTER (WHERE l.statut = 'disponible') AS vacants,
+                           COALESCE(SUM(l.loyer_mensuel) FILTER (WHERE l.statut = 'disponible'), 0) AS loyer_vacant
+                    FROM lots l JOIN buildings b ON b.id = l.building_id
+                    WHERE ${lotLouable('l')} AND b.deleted_at IS NULL
+                      AND l.owner_id = $1 AND ($2::int IS NULL OR l.building_id = $2::int)
+                    GROUP BY b.id, b.nom
+                `, params)).rows);
+                const { rows } = await dbClient.query(`
+                    SELECT COALESCE(SUM(m.attendu), 0) AS attendu, COALESCE(SUM(m.reste), 0) AS reste
+                    FROM (${loyersDuMoisSql(`l.owner_id = $1
+                        AND ($2::int IS NULL OR l.lot_id IN (SELECT id FROM lots WHERE building_id = $2::int))`)}) m
+                `, params);
+                attendu += parseFloat(rows[0].attendu) || 0;
+                reste   += parseFloat(rows[0].reste) || 0;
+            });
         }
+        if (!trouve) throw Object.assign(new Error('Immeuble introuvable'), { statusCode: 404 });
 
-        const occupancyRes = await dbClient.query(`
-            SELECT COUNT(*) as total_lots, COUNT(CASE WHEN statut = 'occupe' THEN 1 END) as occupied_lots
-            FROM lots WHERE building_id = $1
-        `, [buildingId]);
+        const taux = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);
+        const immeubles = lots.map((r: any) => ({
+            id: r.id as number, nom: r.nom as string, total: Number(r.total), occupes: Number(r.occupes),
+            taux: taux(Number(r.occupes), Number(r.total)),
+        }));
+        const somme = (champ: string) => lots.reduce((t: number, r: any) => t + Number(r[champ]), 0);
+        const total = somme('total'), occupes = somme('occupes');
 
-        const { total_lots, occupied_lots } = occupancyRes.rows[0];
-        const occupancy_rate = total_lots > 0 ? (occupied_lots / total_lots) * 100 : 0;
-
-        const currentMonth = new Date().getMonth() + 1;
-        const currentYear  = new Date().getFullYear();
-
-        const financeRes = await dbClient.query(`
-            SELECT COALESCE(SUM(ps.total_amount), 0) as total_due, COALESCE(SUM(ps.amount_paid), 0) as total_paid
-            FROM payment_schedules ps JOIN leases l ON ps.lease_id = l.id JOIN lots lo ON l.lot_id = lo.id
-            WHERE lo.building_id = $1
-            AND EXTRACT(MONTH FROM ps.due_date) = $2 AND EXTRACT(YEAR FROM ps.due_date) = $3
-        `, [buildingId, currentMonth, currentYear]);
-
-        const { total_due, total_paid } = financeRes.rows[0];
-        const collection_efficiency = total_due > 0 ? (total_paid / total_due) * 100 : 0;
+        const now = new Date();
 
         return {
             building_id: buildingId,
             stats: {
-                total_lots:     parseInt(total_lots),
-                occupied_lots:  parseInt(occupied_lots),
-                occupancy_rate: Math.round(occupancy_rate * 10) / 10,
+                total_lots: total,
+                occupied_lots: occupes,
+                reserved_lots: somme('reserves'),
+                vacant_lots: somme('vacants'),
+                vacant_rent: somme('loyer_vacant'),
+                occupancy_rate: taux(occupes, total),
+                // Les moins remplis d'abord : c'est là qu'il faut agir.
+                buildings: immeubles.sort((a, b) => a.taux - b.taux || (b.total - b.occupes) - (a.total - a.occupes) || a.nom.localeCompare(b.nom)),
                 financial_performance: {
-                    month: currentMonth, year: currentYear,
-                    total_due:             parseFloat(total_due),
-                    total_paid:            parseFloat(total_paid),
-                    collection_efficiency: Math.round(collection_efficiency * 10) / 10,
+                    month: now.getMonth() + 1, year: now.getFullYear(),
+                    total_due: attendu,
+                    // Réglé = attendu moins le reste : une avance versée à l'entrée couvre donc son mois.
+                    total_paid: attendu - reste,
+                    total_remaining: reste,
+                    collection_efficiency: taux(attendu - reste, attendu),
                 },
             },
         };

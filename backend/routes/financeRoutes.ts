@@ -124,19 +124,18 @@ router.get('/stats/monthly', permissions.canRead('finance'), tenantGuard, async 
     }
 });
 
-// GET /api/finances/stats/building/:id - Statistiques par immeuble
+// GET /api/finances/stats/building/:id - Occupation et loyers du mois : un immeuble, ou « all » pour tout le parc
 router.get('/stats/building/:id', permissions.canRead('finance'), tenantGuard, async (req: AuthenticatedRequest, res: Response) => {
     const dbClient = (req as any).dbClient;
-    const effectiveOwnerIds = getEffectiveOwnerIds(req);
+    const id = req.params.id as string;
+    // Un identifiant illisible provoquait une erreur 500 dans la base.
+    if (id !== 'all' && !/^\d{1,9}$/.test(id)) return res.status(404).json({ message: 'Immeuble introuvable' });
     try {
-        if (effectiveOwnerIds.length === 0) {
-            return res.status(404).json({ message: 'Immeuble introuvable' });
-        }
-        const result = await FinanceService.getBuildingStats(dbClient, effectiveOwnerIds, req.params.id as string);
-        res.json(result);
+        res.json(await FinanceService.getOccupationStats(dbClient, getEffectiveOwnerIds(req), id === 'all' ? null : id));
     } catch (error: any) {
+        if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
         console.error('Error fetching building stats:', error);
-        res.status(error.statusCode || 500).json({ message: error.message || 'Erreur serveur' });
+        res.status(500).json({ message: 'Erreur serveur' });
     }
 });
 
