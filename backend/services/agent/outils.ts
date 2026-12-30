@@ -291,7 +291,7 @@ const OUTILS: Outil[] = [
     },
     {
         nom: 'bilan_financier',
-        description: "Argent d'un mois : total encaissé (loyers et autres paiements), dépenses, solde. Ne donne pas la liste des locataires.",
+        description: "Argent d'un mois : total encaissé (loyers et autres paiements), dépenses (remboursements de prêts compris), solde. Ne donne pas la liste des locataires.",
         parametres: schema(PARAMS_PERIODE),
         async executer(ctx, args) {
             const p = periode(ctx, args);

@@ -285,6 +285,11 @@ export interface Loan {
     owner_name?: string;
     paid_installments?: number;
     capital_repaid?: number;
+    capital_restant?: string;
+    interets_total?: string;
+    echeances_en_retard?: string;
+    /** Clôturé avant terme : la clôture peut être annulée. */
+    solde_anticipe?: boolean;
     schedule?: LoanSchedule[];
 }
 
@@ -297,4 +302,5 @@ export interface LoanSchedule {
     amount_interest: string;
     status: 'pending' | 'paid' | 'late';
     payment_date?: string;
+    solde_anticipe?: boolean;
 }

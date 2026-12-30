@@ -27,7 +27,7 @@ const depenseVide = (): Partial<Expense> => ({
 const montant = (item: Expense) =>
     new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(Number(item.amount));
 
-const FinanceExpenses: React.FC = () => {
+const FinanceExpenses: React.FC<{ onChange?: () => void }> = ({ onChange }) => {
     const { user } = useUser();
     // Un propriétaire consulte ses dépenses sans pouvoir y toucher (le serveur le refuse aussi).
     const canWrite = !['proprietaire', 'locataire'].includes(user?.userType || '');
@@ -101,6 +101,7 @@ const FinanceExpenses: React.FC = () => {
             toast.success(edition ? "Dépense modifiée" : "Dépense enregistrée");
             setShowForm(false);
             loadData();
+            onChange?.();
         } catch (error) {
             toast.error((error as Error).message);
         } finally {
@@ -114,6 +115,7 @@ const FinanceExpenses: React.FC = () => {
             await financeApi.deleteExpense(item.id);
             toast.success("Dépense supprimée");
             setExpenses(liste => liste.filter(e => e.id !== item.id));
+            onChange?.();
         } catch (error) {
             toast.error((error as Error).message);
         }

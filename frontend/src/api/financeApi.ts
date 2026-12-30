@@ -34,6 +34,8 @@ export interface CreatePaymentData {
 export interface BaseStats {
     encashed_month: number;
     expenses_month: number;
+    /** Remboursements de prêts, déjà compris dans expenses_month. */
+    loans_month?: number;
     net_balance: number;
     pending_total: number;
 }
@@ -190,25 +192,14 @@ export const financeApi = {
         return await res.json();
     },
 
-    closeLoan: async (id: number): Promise<{ message: string }> => {
-        const token = getToken();
-        const res = await fetch(`${API_URL}/loans/${id}/close`, {
-            method: 'PUT',
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
-        if (!res.ok) throw new Error((await res.json()).message || 'Erreur clôture');
-        return await res.json();
-    },
-
-    payInstallment: async (loanId: number, paymentId: number): Promise<any> => {
-        const token = getToken();
-        const res = await fetch(`${API_URL}/loans/${loanId}/installment/${paymentId}/pay`, {
-            method: 'PUT',
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
-        if (!res.ok) throw new Error((await res.json()).message || 'Erreur paiement');
-        return await res.json();
-    },
+    /** Rembourse le solde avant terme. `interets` : ceux que la banque facture pour la clôture. */
+    closeLoan: (id: number, date: string, interets: number) =>
+        apiCall<{ message: string }>(`${API_URL}/loans/${id}/close`, { method: 'PUT', body: JSON.stringify({ date, interets }) }),
+    reopenLoan: (id: number) => apiCall<{ message: string }>(`${API_URL}/loans/${id}/reopen`, { method: 'PUT' }),
+    payInstallment: (loanId: number, paymentId: number, date: string) =>
+        apiCall<{ message: string }>(`${API_URL}/loans/${loanId}/installment/${paymentId}/pay`, { method: 'PUT', body: JSON.stringify({ date }) }),
+    unpayInstallment: (loanId: number, paymentId: number) =>
+        apiCall<{ message: string }>(`${API_URL}/loans/${loanId}/installment/${paymentId}/unpay`, { method: 'PUT' }),
 
     // --- TAX ---
     // La fiscalité est par propriétaire : on transmet l'owner sélectionné dans l'UI.

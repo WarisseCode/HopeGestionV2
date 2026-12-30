@@ -1940,6 +1940,14 @@ const MIGRATIONS: Migration[] = [
             ALTER TABLE payments ADD COLUMN IF NOT EXISTS periode DATE;
             ALTER TABLE payments ADD COLUMN IF NOT EXISTS loyer_du NUMERIC(15, 2);
         `
+    },
+    {
+        name: '082_pret_solde_anticipe',
+        // Échéances soldées par la clôture du prêt : leurs intérêts futurs ont été retirés, et l'annulation de la
+        // clôture doit savoir lesquelles rétablir. Les clôtures antérieures restent à FALSE (leurs montants n'ont pas changé).
+        sql: `
+            ALTER TABLE loan_payments ADD COLUMN IF NOT EXISTS solde_anticipe BOOLEAN NOT NULL DEFAULT FALSE;
+        `
     }
 ];
 

@@ -6,6 +6,8 @@ interface KPICardProps {
   icon: React.ElementType;
   label: string;
   value: string | number;
+  /** Précision sous la valeur (ex. : part des prêts dans les dépenses) */
+  detail?: string;
   color: 'blue' | 'green' | 'teal' | 'orange' | 'pink';
   trend?: {
     value: string;
@@ -58,7 +60,7 @@ const colorClasses = {
   }
 };
 
-const KPICard: React.FC<KPICardProps> = ({ icon: Icon, label, value, color, trend, onClick }) => {
+const KPICard: React.FC<KPICardProps> = ({ icon: Icon, label, value, detail, color, trend, onClick }) => {
   const classes = colorClasses[color] || colorClasses.blue;
   // MotionConfig reducedMotion="user" rend le survol instantané sans le supprimer : la carte se
   // soulevait encore (y −5 px, ×1,02). Aucun déplacement si l'OS réduit les animations (T-054a)
@@ -97,7 +99,9 @@ const KPICard: React.FC<KPICardProps> = ({ icon: Icon, label, value, color, tren
         
         <div>
           <p className="text-sm font-medium text-base-content/70 dark:text-base-content/70 mb-1">{label}</p>
-          <h3 className="text-2xl font-bold text-base-content/90 dark:text-base-content tracking-tight">{value}</h3>
+          {/* Montant long (dizaines de millions) : réduit, sinon il était coupé au bord de la carte */}
+          <h3 className={`${String(value).length > 14 ? 'text-lg' : 'text-2xl'} font-bold text-base-content/90 dark:text-base-content tracking-tight`}>{value}</h3>
+          {detail && <p className="text-xs text-base-content/70 mt-1">{detail}</p>}
           {trend && (
             <p className="text-xs text-base-content/70 dark:text-base-content/70 mt-1">
               {trend.label}
